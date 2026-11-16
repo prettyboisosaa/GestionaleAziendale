@@ -2,7 +2,10 @@ package com.anitia.backend.report;
 
 import java.time.LocalDate;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -70,5 +73,65 @@ public class ReportController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate da,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate a) {
         return servizio.persona(utenteId, da, a);
+    }
+
+    // --- l'esportazione -----------------------------------------------------
+    //
+    // Quattro rotte e non una con un parametro `formato`: il formato è nel
+    // percorso perché **fa parte di che cosa si sta chiedendo**, e un indirizzo
+    // che finisce in `.pdf` è quello che un browser, un segnalibro e un log
+    // sanno leggere senza spiegazioni. Un `?formato=PDF` costringerebbe anche
+    // a decidere che cosa risponde un valore che non esiste.
+    //
+    // Il formato sta **dopo** il nome e non attaccato all'identificativo della
+    // persona (`/persone/3.pdf`): lì il numero e l'estensione finirebbero nello
+    // stesso segmento, e quale pezzo sia la variabile lo deciderebbe una regola
+    // di confronto invece del percorso.
+    //
+    // Lo stesso permesso delle due rotte qui sopra, ed è tutto quello che
+    // serve: scaricare un consuntivo non è un potere in più di guardarlo: è
+    // lo stesso dato, in un file invece che a schermo. Un permesso nuovo
+    // renderebbe esprimibile «può leggere il report ma non portarselo via»,
+    // che è una distinzione che non si può far rispettare — chi legge può
+    // sempre copiare — e che quindi mentirebbe a chi la configura.
+
+    /** Il riepilogo di tutti come tabella, da aprire in un foglio di calcolo. */
+    @GetMapping("/persone/esportazione.csv")
+    @PreAuthorize("hasAuthority('TEMPO_VISUALIZZA_TUTTI')")
+    public ResponseEntity<byte[]> personeCsv(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate da,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate a) {
+        return servizio.personeInCsv(da, a).risposta();
+    }
+
+    /** Il riepilogo di tutti come documento, da archiviare o allegare. */
+    @GetMapping("/persone/esportazione.pdf")
+    @PreAuthorize("hasAuthority('TEMPO_VISUALIZZA_TUTTI')")
+    public ResponseEntity<byte[]> personePdf(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate da,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate a,
+            @AuthenticationPrincipal UserDetails utente) {
+        return servizio.personeInPdf(utente, da, a).risposta();
+    }
+
+    /** Il dettaglio di una persona come tabella. */
+    @GetMapping("/persone/{utenteId}/esportazione.csv")
+    @PreAuthorize("hasAuthority('TEMPO_VISUALIZZA_TUTTI')")
+    public ResponseEntity<byte[]> personaCsv(
+            @PathVariable Long utenteId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate da,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate a) {
+        return servizio.personaInCsv(utenteId, da, a).risposta();
+    }
+
+    /** Il dettaglio di una persona come documento. */
+    @GetMapping("/persone/{utenteId}/esportazione.pdf")
+    @PreAuthorize("hasAuthority('TEMPO_VISUALIZZA_TUTTI')")
+    public ResponseEntity<byte[]> personaPdf(
+            @PathVariable Long utenteId,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate da,
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate a,
+            @AuthenticationPrincipal UserDetails utente) {
+        return servizio.personaInPdf(utente, utenteId, da, a).risposta();
     }
 }

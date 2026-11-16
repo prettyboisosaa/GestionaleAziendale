@@ -1,5 +1,6 @@
 package com.anitia.backend.report;
 
+import com.anitia.backend.impostazione.ServizioImpostazioni;
 import com.anitia.backend.tempo.TipoAttivita;
 import com.anitia.backend.utente.Utente;
 import com.anitia.backend.utente.UtenteRepository;
@@ -11,6 +12,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -48,12 +51,25 @@ import org.springframework.web.server.ResponseStatusException;
 @Transactional(readOnly = true)
 public class ServizioReport {
 
+    /** La chiave dell'impostazione con la ragione sociale. */
+    public static final String NOME_AZIENDA = "azienda.nome";
+
+    /**
+     * Se l'impostazione manca. Vale quanto il valore seminato dalla
+     * {@code V27}: una riga cancellata a mano non deve far uscire un documento
+     * senza intestazione.
+     */
+    private static final String AZIENDA_DI_RIPIEGO = "Anitia";
+
     private final ReportRepository righe;
     private final UtenteRepository utenti;
+    private final ServizioImpostazioni impostazioni;
 
-    ServizioReport(ReportRepository righe, UtenteRepository utenti) {
+    ServizioReport(ReportRepository righe, UtenteRepository utenti,
+                   ServizioImpostazioni impostazioni) {
         this.righe = righe;
         this.utenti = utenti;
+        this.impostazioni = impostazioni;
     }
 
     /** Quanto ha registrato ciascuno nel periodo, dal più carico al più scarico. */
@@ -85,6 +101,81 @@ public class ServizioReport {
      * corposa alla più leggera, e quell'ordine è esattamente quello in cui si
      * vogliono leggere.
      */
+    /**
+     * Il riepilogo di tutti, come file da scaricare.
+     *
+     * <p>Passa dalla stessa lettura della schermata e non da una query sua:
+     * due strade per lo stesso numero divergerebbero alla prima regola
+     * aggiunta a una delle due, e di un consuntivo che non coincide con quello
+     * che si vede a schermo non si fida più nessuno.
+     *
+     * <p>Chi estrae finisce <strong>dentro il documento</strong>, e per questo
+     * il servizio vuole sapere chi è: le ore cambiano — una correzione, una
+     * conferma — e senza il nome e l'istante dell'estrazione due copie dello
+     * stesso mese che non coincidono sembrano un errore invece che due
+     * fotografie di momenti diversi.
+     */
+    public FileEsportato personeInCsv(LocalDate da, LocalDate a) {
+        ReportPersone report = persone(da, a);
+        return new FileEsportato(
+                Esportazione.nomeFile("persone", da, a, "csv"),
+                // `text/csv` e non `application/octet-stream`: il tipo dice al
+                // sistema operativo con che cosa aprirlo, e un file che si
+                // apre con un doppio clic è metà del lavoro.
+                new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8),
+                EsportazioneCsv.persone(report));
+    }
+
+    /** Lo stesso riepilogo, come documento da archiviare o allegare. */
+    public FileEsportato personeInPdf(UserDetails chiLoChiede, LocalDate da, LocalDate a) {
+        ReportPersone report = persone(da, a);
+        return new FileEsportato(
+                Esportazione.nomeFile("persone", da, a, "pdf"),
+                MediaType.APPLICATION_PDF,
+                EsportazionePdf.persone(report, azienda(), chiEstrae(chiLoChiede)));
+    }
+
+    /** Il dettaglio di una persona, come tabella da lavorare. */
+    public FileEsportato personaInCsv(Long utenteId, LocalDate da, LocalDate a) {
+        ReportPersona report = persona(utenteId, da, a);
+        return new FileEsportato(
+                Esportazione.nomeFile(
+                        Esportazione.persona(report.cognome(), report.nome()), da, a, "csv"),
+                new MediaType("text", "csv", java.nio.charset.StandardCharsets.UTF_8),
+                EsportazioneCsv.persona(report));
+    }
+
+    /** Il dettaglio di una persona, come documento. */
+    public FileEsportato personaInPdf(UserDetails chiLoChiede, Long utenteId,
+                                      LocalDate da, LocalDate a) {
+        ReportPersona report = persona(utenteId, da, a);
+        return new FileEsportato(
+                Esportazione.nomeFile(
+                        Esportazione.persona(report.cognome(), report.nome()), da, a, "pdf"),
+                MediaType.APPLICATION_PDF,
+                EsportazionePdf.persona(report, azienda(), chiEstrae(chiLoChiede)));
+    }
+
+    /** La ragione sociale che va in testa ai documenti. */
+    private String azienda() {
+        return impostazioni.testo(NOME_AZIENDA, AZIENDA_DI_RIPIEGO);
+    }
+
+    /**
+     * Chi ha chiesto il documento, come si firma: «Rossi Mario».
+     *
+     * <p>Se l'utenza non si ritrova — non dovrebbe succedere, la sessione è
+     * valida — si scrive l'indirizzo con cui è collegato invece di far fallire
+     * l'esportazione. Il documento serve adesso; sapere chi l'ha chiesto con
+     * un nome proprio invece che con una mail è un dettaglio, e non vale un
+     * errore al posto di un file.
+     */
+    private String chiEstrae(UserDetails chiLoChiede) {
+        return utenti.findByEmail(chiLoChiede.getUsername())
+                .map(chi -> Esportazione.persona(chi.getCognome(), chi.getNome()))
+                .orElseGet(chiLoChiede::getUsername);
+    }
+
     public ReportPersona persona(Long utenteId, LocalDate da, LocalDate a) {
         controllaIntervallo(da, a);
 

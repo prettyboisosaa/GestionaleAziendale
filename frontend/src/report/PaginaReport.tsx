@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react'
 import BarraRipartizione from './BarraRipartizione'
 import type { Segmento } from './BarraRipartizione'
-import { oreMinuti, percentuale, quota, reportPersona, reportPersone } from './api'
-import type { ReportPersona, RiepilogoPersona, VoceLavoro } from './api'
+import {
+  esportaPersona,
+  esportaPersone,
+  oreMinuti,
+  percentuale,
+  quota,
+  reportPersona,
+  reportPersone,
+} from './api'
+import type { Formato, ReportPersona, RiepilogoPersona, VoceLavoro } from './api'
 import { tintaLavoro } from '../stato/stati'
 import { testo } from '../api/http'
+import { useNotifiche } from '../componenti/Notifiche'
 
 /**
  * Su cosa ha lavorato l'azienda, persona per persona.
@@ -48,6 +57,50 @@ type EsitoPersona = {
 }
 
 /**
+ * I due pulsanti con cui un consuntivo esce dal gestionale.
+ *
+ * Due e non uno con una tendina: sono due documenti diversi e non due formati
+ * dello stesso: il CSV è la tabella da sommare in un foglio di calcolo, il PDF
+ * è il foglio da archiviare o allegare. Chi li preme sa già quale dei due gli
+ * serve, e una tendina gli chiederebbe un clic per dirlo.
+ *
+ * Il nome del file e tutto ciò che c'è scritto dentro li decide il server: qui
+ * si chiede soltanto quale dei due.
+ */
+function Esportatori({
+  prefisso,
+  inCorso,
+  disabilitato,
+  onEsporta,
+}: {
+  /** Distingue questi due pulsanti dagli altri, per l'attesa. */
+  prefisso: string
+  /** Quale esportazione è in volo adesso, in tutta la pagina. */
+  inCorso: string | null
+  disabilitato: boolean
+  onEsporta: (formato: Formato) => void
+}) {
+  return (
+    <span className="esportatori">
+      {(['csv', 'pdf'] as Formato[]).map((formato) => (
+        <button
+          key={formato}
+          type="button"
+          className="minuscolo"
+          // Spenti tutti e due mentre uno dei due è in volo: il server sta
+          // leggendo lo stesso periodo, e un secondo clic non arriverebbe
+          // prima — chiederebbe soltanto lo stesso lavoro due volte.
+          disabled={disabilitato || inCorso !== null}
+          onClick={() => onEsporta(formato)}
+        >
+          {inCorso === `${prefisso}-${formato}` ? 'Preparo…' : formato.toUpperCase()}
+        </button>
+      ))}
+    </span>
+  )
+}
+
+/**
  * I tre periodi che si guardano davvero: l'ultima settimana, le ultime due, il
  * mese in corso.
  *
@@ -64,6 +117,9 @@ export default function PaginaReport() {
   /** Chi è aperto a destra, e che cosa si sa di lui. */
   const [scelta, setScelta] = useState<number | null>(null)
   const [esitoPersona, setEsitoPersona] = useState<EsitoPersona | null>(null)
+  /** Quale esportazione è in volo, per spegnere il pulsante che l'ha chiesta. */
+  const [inEsportazione, setInEsportazione] = useState<string | null>(null)
+  const notifiche = useNotifiche()
 
   const { da, a } = intervallo(periodo)
 
@@ -133,6 +189,26 @@ export default function PaginaReport() {
   const dettaglio = suo ? (esitoPersona.dettaglio ?? null) : null
   const erroreDettaglio = suo ? (esitoPersona.errore ?? null) : null
 
+  /**
+   * Porta via un consuntivo.
+   *
+   * L'errore diventa una notifica e non l'avviso in cima alla pagina: quello
+   * dice «il report non si è caricato» e riguarda ciò che si sta guardando,
+   * mentre qui la schermata è a posto e a non essere riuscita è una cosa che
+   * si è chiesta. Scriverlo lassù farebbe sembrare sbagliati i numeri che si
+   * hanno davanti.
+   */
+  async function esporta(quale: string, azione: () => Promise<void>) {
+    setInEsportazione(quale)
+    try {
+      await azione()
+    } catch (motivo) {
+      notifiche.errore(testo(motivo))
+    } finally {
+      setInEsportazione(null)
+    }
+  }
+
   return (
     <main className="pagina-larga">
       <div className="testata testata-report">
@@ -147,18 +223,32 @@ export default function PaginaReport() {
           </p>
         </div>
 
-        <div className="gruppo-periodo" role="group" aria-label="Periodo">
-          {PERIODI.map((uno) => (
-            <button
-              key={uno.valore}
-              type="button"
-              className={periodo === uno.valore ? 'periodo periodo-scelto' : 'periodo'}
-              aria-pressed={periodo === uno.valore}
-              onClick={() => setPeriodo(uno.valore)}
-            >
-              {uno.nome}
-            </button>
-          ))}
+        <div className="azioni-report">
+          <div className="gruppo-periodo" role="group" aria-label="Periodo">
+            {PERIODI.map((uno) => (
+              <button
+                key={uno.valore}
+                type="button"
+                className={periodo === uno.valore ? 'periodo periodo-scelto' : 'periodo'}
+                aria-pressed={periodo === uno.valore}
+                onClick={() => setPeriodo(uno.valore)}
+              >
+                {uno.nome}
+              </button>
+            ))}
+          </div>
+
+          {/* L'esportazione del periodo intero, accanto alla scelta del
+              periodo: è quello che il file conterrà, e i due comandi si
+              leggono come una frase sola — «questo mese, portalo via». */}
+          <Esportatori
+            prefisso="tutti"
+            inCorso={inEsportazione}
+            disabilitato={carico || totale === 0}
+            onEsporta={(formato) =>
+              void esporta(`tutti-${formato}`, () => esportaPersone(da, a, formato))
+            }
+          />
         </div>
       </div>
 
@@ -211,7 +301,27 @@ export default function PaginaReport() {
               Carico…
             </p>
           )}
-          {dettaglio !== null && <Ripartizione dettaglio={dettaglio} />}
+          {dettaglio !== null && (
+            <>
+              <Ripartizione dettaglio={dettaglio} />
+
+              {/* In fondo alla ripartizione e non in cima: si esporta quello
+                  che si è finito di guardare, e in testa avrebbe diviso il
+                  nome della persona dalle sue ore. */}
+              <div className="azioni-ripartizione">
+                <Esportatori
+                  prefisso={`persona-${dettaglio.utenteId}`}
+                  inCorso={inEsportazione}
+                  disabilitato={false}
+                  onEsporta={(formato) =>
+                    void esporta(`persona-${dettaglio.utenteId}-${formato}`, () =>
+                      esportaPersona(dettaglio.utenteId, da, a, formato),
+                    )
+                  }
+                />
+              </div>
+            </>
+          )}
         </section>
       </div>
     </main>

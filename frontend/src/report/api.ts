@@ -1,4 +1,4 @@
-import { chiedi } from '../api/http'
+import { chiedi, scarica } from '../api/http'
 
 /**
  * Il consuntivo del tempo: su cosa ha lavorato ciascuno, e in che proporzione.
@@ -127,4 +127,42 @@ export function quota(parte: number, totale: number): number | null {
 export function percentuale(parte: number, totale: number): string {
   const sua = quota(parte, totale)
   return sua === null ? 'n/d' : `${(sua * 100).toFixed(1)}%`
+}
+
+/** In quale forma si porta via un consuntivo. */
+export type Formato = 'csv' | 'pdf'
+
+/**
+ * Scarica il consuntivo di tutte le persone del periodo.
+ *
+ * Il permesso è lo stesso che serve a vedere questa schermata
+ * (`TEMPO_VISUALIZZA_TUTTI`) e lo verifica il server: portarsi via un
+ * consuntivo non è un potere in più di guardarlo — è lo stesso dato, in un
+ * file invece che a schermo.
+ *
+ * Il nome del file lo decide il server, che è anche l'unico posto in cui è
+ * scritto come si chiamano i documenti di questa azienda.
+ */
+export function esportaPersone(
+  da: string,
+  a: string,
+  formato: Formato,
+): Promise<void> {
+  return scarica(
+    `/api/report/persone/esportazione.${formato}?da=${da}&a=${a}`,
+    `ore_persone_${da}_${a}.${formato}`,
+  )
+}
+
+/** Scarica il dettaglio di una persona: su che cosa sono andate le sue ore. */
+export function esportaPersona(
+  utenteId: number,
+  da: string,
+  a: string,
+  formato: Formato,
+): Promise<void> {
+  return scarica(
+    `/api/report/persone/${utenteId}/esportazione.${formato}?da=${da}&a=${a}`,
+    `ore_persona_${da}_${a}.${formato}`,
+  )
 }

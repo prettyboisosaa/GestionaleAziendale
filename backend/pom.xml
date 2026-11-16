@@ -36,12 +36,13 @@
         </dependency>
         <!-- Solo /actuator/health, e solo per dire se l'applicazione e' viva.
 
-             Senza, le probe non avevano niente di HTTP da interrogare: ogni
+             Senza, una probe non ha niente di HTTP da interrogare: ogni
              /api/** pretende l'autenticazione e risponde 401, che una probe
-             considera un fallimento, quindi i manifest k8s ripiegavano su
-             probe TCP. Una probe TCP dice «la porta e' aperta», che e' meno di
+             considera un fallimento, e si finisce per ripiegare su una probe
+             TCP. Una probe TCP dice «la porta e' aperta», che e' meno di
              «l'applicazione funziona»: un backend vivo che ha perso il
-             database resta Ready e continua a ricevere traffico.
+             database resta sano e continua a ricevere traffico. Vale per
+             qualunque orchestratore, e il deploy nuovo se ne servira'.
 
              Il health indicator del datasource fa parte del pacchetto e viene
              incluso da se': e' proprio il caso che le probe TCP non vedevano.
@@ -98,10 +99,9 @@
         <!-- Le sessioni HTTP nelle tabelle SPRING_SESSION di questo stesso
              MySQL, invece che nella memoria di Tomcat.
 
-             Chiude la lacuna che RILASCIO.md dichiarava nella sezione 7: fino
-             alla V25 ogni riavvio o redeploy del backend faceva ricadere il
-             login a tutti i collegati, perche' la sessione moriva con il
-             processo che la teneva.
+             Chiude una lacuna nota: fino alla V25 ogni riavvio o redeploy del
+             backend faceva ricadere il login a tutti i collegati, perche' la
+             sessione moriva con il processo che la teneva.
 
              Non e' un passaggio a token: era stato valutato e scartato. Il
              cookie resta, HttpOnly e SameSite=Strict restano, il CSRF resta
@@ -113,8 +113,10 @@
              Lo schema NON lo crea questo starter: lo crea Flyway nella V25,
              con l'utenza che ha il DDL, e la riga
              spring.session.jdbc.initialize-schema=never di
-             application.properties glielo vieta esplicitamente. L'utenza
-             applicativa non ha CREATE, di proposito: vedi db-init/10-utenze.sh.
+             application.properties glielo vieta esplicitamente. In produzione
+             l'utenza applicativa non deve avere CREATE, di proposito: e' la
+             separazione in due utenze che il deploy nuovo dovra' ricreare
+             (ARCHITETTURA §2.8).
 
              spring-jdbc, che serve al repository delle sessioni, arriva gia'
              da spring-boot-starter-data-jpa. La versione la governa il parent
@@ -142,6 +144,30 @@
             <groupId>org.springdoc</groupId>
             <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
             <version>3.2.0</version>
+        </dependency>
+
+        <!-- Il PDF dei consuntivi, disegnato qui e non nel browser.
+
+             E' l'unica dipendenza che questo progetto si prende per produrre
+             un documento, e la ragione e' che quel documento **e' un atto
+             aziendale**: tiene le ore di ogni persona, e deve uscire uguale
+             da qualunque postazione lo si chieda. Generarlo nel browser lo
+             avrebbe fatto dipendere da quale browser lo stampa, e avrebbe
+             messo in pagina trecento kilobyte che servono a una schermata
+             sola fra dodici.
+
+             PDFBox e non iText: iText 5 e' AGPL, cioe' obbligherebbe a
+             pubblicare il sorgente di chi installa il gestionale. Questa e'
+             Apache-2.0, la stessa licenza di Spring, e non porta con se'
+             nessuna dipendenza transitiva oltre ai propri due moduli.
+
+             La versione e' esplicita perche' Spring Boot non gestisce
+             PDFBox: non sta nel suo elenco di versioni, quindi omettendola
+             Maven non saprebbe quale prendere. -->
+        <dependency>
+            <groupId>org.apache.pdfbox</groupId>
+            <artifactId>pdfbox</artifactId>
+            <version>3.0.5</version>
         </dependency>
     </dependencies>
 
@@ -174,6 +200,12 @@
                 Escluso qui, il file non esiste piu' nell'artefatto e il
                 profilo sbagliato non puo' piu' far danni: Flyway cerca
                 db/dev, non trova niente e va avanti.
+
+                ⚠️ Da quando il profilo prod e' stato tolto insieme al deploy
+                vecchio, questa esclusione e' l'UNICA difesa rimasta: non c'e'
+                piu' nessuna riga di properties che tenga db/dev fuori. Vale
+                per il jar; chi avviasse il backend da `target/classes` -
+                cioe' dall'IDE - i dati di prova se li semina comunque.
 
                 I test continuano a vederlo. maven-jar-plugin filtra cio' che
                 finisce nel jar, non `target/classes`, dove la fase

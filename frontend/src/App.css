@@ -7450,3 +7450,25 @@ body.con-isola .corpo-app {
 .attesa-schermata {
   padding: var(--spazio-pagina, 1.5rem);
 }
+
+/* I comandi in testata al consuntivo: la scelta del periodo e i due pulsanti
+   che lo portano via. Su una riga sola, perche' si leggono come una frase —
+   «questo mese, portalo via» — e andando a capo quella frase si spezzerebbe. */
+.azioni-report {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.esportatori {
+  display: inline-flex;
+  gap: 0.375rem;
+}
+
+/* L'esportazione della singola persona, in fondo alla sua ripartizione. */
+.azioni-ripartizione {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}

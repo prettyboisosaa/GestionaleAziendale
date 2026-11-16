@@ -65,10 +65,14 @@ public class ConfigurazioneSicurezza {
      * <p>⚠️ Aperte **senza autenticazione**: l'elenco completo delle rotte,
      * dei corpi accettati e dei codici d'errore e' la mappa di come attaccare
      * il gestionale. Questa {@code permitAll()} resta perche' in sviluppo la
-     * pagina deve aprirsi senza accesso; in produzione la risposta non e'
-     * qui ma in {@code application-prod.properties}, che spegne springdoc del
-     * tutto. Spento, queste tre rotte non esistono e la regola non concede
-     * niente.
+     * pagina deve aprirsi senza accesso; in produzione la risposta non e' qui
+     * ma nella configurazione del profilo di produzione, che deve spegnere
+     * springdoc del tutto. Spento, queste tre rotte non esistono e la regola
+     * non concede niente.
+     *
+     * <p>⚠️ Quel profilo e' uscito insieme al deploy vecchio e va rimesso:
+     * finche' non c'e', **Swagger sarebbe aperto** ovunque il gestionale
+     * venga avviato. E' una delle righe che il deploy nuovo deve ritrovare.
      */
     private static final String[] SWAGGER = {
             "/v3/api-docs/**",

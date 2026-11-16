@@ -4,7 +4,7 @@ Come si avvia il gestionale sulla propria macchina, con quali utenti si entra,
 cosa fare quando non parte e come si scrive una migrazione.
 
 Per il *perché* delle scelte: [ARCHITETTURA.md](ARCHITETTURA.md). Per il
-server: [RILASCIO.md](resources/RILASCIO.md) e [CONSEGNA.md](resources/CONSEGNA.md).
+server: il rilascio è da rifare, vedi ARCHITETTURA §4.
 
 ---
 
@@ -60,10 +60,11 @@ docker compose --profile app up -d --build     # lo stack intero
 In quel caso il frontend è sulla porta 80. Per lo sviluppo quotidiano conviene
 il percorso sopra, che dà ricompilazione automatica su entrambi i lati.
 
-> ⚠️ **Questo percorso non è quello di produzione**, nemmeno con
-> `--profile app`: non attiva `SPRING_PROFILES_ACTIVE=prod`, quindi carica i
-> dati di prova e lascia a Hibernate la riscrittura dello schema. Per il server
-> c'è `compose.prod.yml` — vedi ARCHITETTURA §4.1.
+> ⚠️ **Questo percorso non è quello di produzione**: carica i dati di prova e
+> lascia a Hibernate la riscrittura dello schema. Al momento è l'unico che
+> esista — il rilascio è stato tolto e va rifatto, vedi ARCHITETTURA §4 — e
+> `SPRING_PROFILES_ACTIVE=prod` **non** lo rende sicuro: senza il profilo,
+> quella variabile non cambia niente.
 
 ---
 
@@ -96,8 +97,8 @@ nel menu di assegnazione.
 > `docker-compose.yml` e `application.properties` contengono in chiaro
 > `gestionale_dev` e `root_dev`: sono le password del container MySQL locale, e
 > stanno nel repository perché `docker compose up` funzioni appena clonato.
-> I segreti veri vivono nel `.env` del server, che non è versionato — vedi
-> `.env.example`.
+> I segreti veri vivranno dove li metterà il deploy nuovo (ARCHITETTURA §4):
+> fuori dal repository, in ogni caso.
 
 ---
 
@@ -174,8 +175,10 @@ Flyway le applica all'avvio del backend.
   lo dice la cartella, e non questa riga: c'era scritto «`V1`…`V8`» mentre di
   migrazioni ce n'erano già il doppio.
 - **`db/dev/`** — ripetibile (`R__dati_sviluppo.sql`), rieseguita ogni volta
-  che il file cambia. **In produzione è esclusa** dal profilo `prod` *e* dal
-  jar (vedi ARCHITETTURA §2.8).
+  che il file cambia. Resta **esclusa dal jar** dal `maven-jar-plugin`, e
+  quella difesa non dipende da nessun file di deploy: l'altra — l'esclusione
+  dal profilo `prod` — è uscita insieme al profilo e va rimessa (ARCHITETTURA
+  §2.8 e §4).
 
 ### Tre trappole di MySQL che questo progetto ha già incontrato
 

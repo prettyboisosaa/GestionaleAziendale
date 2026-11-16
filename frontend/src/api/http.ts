@@ -174,3 +174,64 @@ export function senzaCodice(messaggio: string): string {
 export function testo(motivo: unknown): string {
   return senzaCodice(motivo instanceof Error ? motivo.message : ERRORE_GENERICO)
 }
+
+/**
+ * Scarica un file dal gestionale, e lo salva con il nome che il server gli dà.
+ *
+ * Non è un `<a download href="...">`, che pure sarebbe una riga sola. Un
+ * collegamento del genere è una **navigazione**: se il server risponde 403 o
+ * 500, il browser lascia la pagina e mostra il corpo dell'errore — un JSON
+ * nudo al posto dell'applicazione. Chiedendo il file con `fetch` l'errore
+ * resta un errore, e chi l'ha chiesto continua a vedere la schermata da cui
+ * l'ha chiesto, con un avviso sopra.
+ *
+ * Il nome del file **viene dal server**: è lo stesso che finisce negli archivi
+ * di chi lo riceve, e sceglierlo qui vorrebbe dire due posti che decidono come
+ * si chiamano i documenti di questa azienda. Se l'intestazione manca si
+ * ripiega su quello passato, che serve solo a non salvare un file senza nome.
+ */
+export async function scarica(url: string, nomeDiRipiego: string): Promise<void> {
+  const risposta = await chiama(url)
+  if (!risposta.ok) {
+    throw new Error(await messaggioErrore(risposta))
+  }
+
+  const indirizzo = URL.createObjectURL(await risposta.blob())
+  try {
+    const collegamento = document.createElement('a')
+    collegamento.href = indirizzo
+    collegamento.download = nomeDelFile(risposta) ?? nomeDiRipiego
+    // Serve davvero l'aggancio al documento: Firefox ignora il clic su un
+    // elemento che non sta in pagina, e il file non si scaricherebbe.
+    document.body.appendChild(collegamento)
+    collegamento.click()
+    collegamento.remove()
+  } finally {
+    // L'indirizzo temporaneo tiene in memoria tutto il file finché non lo si
+    // revoca. Senza questa riga, dieci esportazioni sono dieci documenti che
+    // restano nella scheda fino a quando non la si chiude.
+    URL.revokeObjectURL(indirizzo)
+  }
+}
+
+/**
+ * Il nome del file dentro `Content-Disposition`.
+ *
+ * Preferisce `filename*`, che è la forma che regge gli accenti: un cognome con
+ * la à nel nome di un file passa solo da lì. `filename` resta come secondo
+ * tentativo, ed è quello che i browser vecchi capiscono.
+ */
+function nomeDelFile(risposta: Response): string | null {
+  const intestazione = risposta.headers.get('Content-Disposition')
+  if (intestazione === null) {
+    return null
+  }
+
+  const esteso = /filename\*=UTF-8''([^;]+)/i.exec(intestazione)
+  if (esteso !== null) {
+    return decodeURIComponent(esteso[1])
+  }
+
+  const semplice = /filename="?([^";]+)"?/i.exec(intestazione)
+  return semplice === null ? null : semplice[1]
+}

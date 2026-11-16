@@ -2,7 +2,7 @@
 
 Le scelte di struttura del gestionale, le rotte che espone e l'infrastruttura
 che lo esegue. Dice **perché** il sistema è fatto così; il *come si avvia* sta
-in [SVILUPPO.md](SVILUPPO.md) e in [RILASCIO.md](resources/RILASCIO.md).
+in [SVILUPPO.md](SVILUPPO.md). Il rilascio è da rifare: vedi §4.
 
 Dove una scelta ha una conseguenza scomoda, è scritta qui accanto alla scelta.
 Una decisione di cui si ricorda solo il beneficio è una decisione che prima o
@@ -74,9 +74,11 @@ autenticato» — in pratica indifferente, perché senza database il gestionale 
 serve a niente comunque.
 
 Il backend gira comunque in **una sola istanza**, ma non è più questo il
-vincolo: l'archivio condiviso ora c'è. Restano le ragioni elencate in
-`k8s/11-backend.yaml`, fra cui Flyway all'avvio di ogni pod e il rate limit dei
-tentativi di accesso, che è ancora stato in memoria del processo.
+vincolo: l'archivio condiviso ora c'è. Restano due ragioni, e il deploy nuovo
+dovrà tenerne conto prima di mettere in piedi una seconda copia: Flyway parte
+all'avvio di **ogni** processo, e il rate limit dei tentativi di accesso è
+ancora stato in memoria — due istanze vorrebbero dire il doppio dei tentativi
+prima di bloccare.
 
 ### 2.2 I permessi, non i ruoli, decidono
 
@@ -173,14 +175,19 @@ cinquanta query senza che si veda nel codice.
 
 ### 2.8 Flyway è l'unica autorità sullo schema
 
-In produzione `spring.jpa.hibernate.ddl-auto=validate`: entità e tabelle
-devono concordare, altrimenti **il backend non parte**. In sviluppo resta
-`update`, perché lì è il modo di lavorare.
+In produzione `spring.jpa.hibernate.ddl-auto` va messo a `validate`: entità e
+tabelle devono concordare, altrimenti **il backend non parte**. In sviluppo
+resta `update`, perché lì è il modo di lavorare.
+
+⚠️ Quella riga stava nel profilo `prod`, che è uscito insieme al deploy
+vecchio: **oggi non c'è più nessun posto che la imposti**, ed è la prima cosa
+che il deploy nuovo deve rimettere.
 
 Ma una property è una promessa, e una variabile d'ambiente sbagliata la
 rimette a `update`: **è già successo il 9 novembre 2026**, con Hibernate che ha
-ricreato le tabelle eliminate dalla V17. Per questo in produzione ci sono **due
-utenze di database**, create da `db-init/10-utenze.sh` alla nascita del volume:
+ricreato le tabelle eliminate dalla V17. Per questo in produzione servono
+**due utenze di database** — le creava `db-init/10-utenze.sh` alla nascita del
+volume, e il deploy nuovo dovrà ricrearle nel modo che l'organizzazione usa:
 
 | utenza | privilegi | chi la usa |
 |---|---|---|
@@ -229,7 +236,51 @@ si aggiorna più.
 funzionalità lasciando la strada aperta costa poco; riaprirla dopo che
 cinquanta componenti hanno scritto colori a mano costa molto.
 
-### 2.12 I nomi sono in italiano
+### 2.12 I file esportati hanno uno standard, e sta in un posto solo
+
+Un consuntivo che esce dal gestionale — stampato, allegato a una mail, messo in
+un archivio — **è un atto aziendale**: tiene le ore di ogni persona, e chi lo
+riceve non ha modo di controllarle. Deve uscire sempre uguale, altrimenti due
+estrazioni dello stesso mese che non si somigliano costringono chi legge a
+chiedersi quale sia quella buona.
+
+Lo standard sta in `report/EsportazionePdf` e `report/EsportazioneCsv`, e le
+regole comuni ai due in `report/Esportazione`:
+
+| | **PDF** — il documento | **CSV** — il dato |
+|---|---|---|
+| a che serve | si archivia, si allega, si stampa | si apre in un foglio di calcolo |
+| intestazione | ragione sociale, che cosa riporta, periodo in lettere, chi ha estratto e quando | nessuna: romperebbe le colonne |
+| totali | in fondo, staccati da una riga | nessuno: una riga di totale rompe l'ordinamento |
+| il periodo | nell'intestazione | **in ogni riga**, nelle prime due colonne |
+| pagine | «Pagina X di Y» in ogni piede | — |
+
+**Le ore sono decimali con due cifre in tutti e due**, arrotondate a mezzo in
+su: sono le stesse di `ROUND(SUM(minuti) / 60, 2)` che le query del consuntivo
+fanno dire al database. Arrotondare diversamente qui farebbe divergere di
+centesimi il totale letto a schermo da quello letto nel file, e nessuno
+saprebbe dire quale dei due è sbagliato.
+
+**Il CSV parla il dialetto di Excel italiano**: punto e virgola, virgola
+decimale, UTF-8 con il BOM. Non è trascuratezza verso lo standard — è una
+scelta su chi legge: con la virgola e il punto, in un Excel configurato in
+italiano finisce tutto in una colonna sola e i cognomi con l'accento diventano
+simboli. Quel file lo apre una persona, non un programma.
+
+**Il nome del file lo decide il server** — `ore_<cosa>_<dal>_<al>.<est>`, date
+in ISO — ed è la sola parte dello standard che vive fuori dal documento: è
+quella che conta quando il file viene inoltrato, perché il nome sopravvive al
+passaggio mentre l'intestazione la legge solo chi apre.
+
+La ragione sociale è l'impostazione `azienda.nome` (`V27`), non una costante:
+è il solo dato di questo gestionale che cambia con chi lo installa.
+
+**Nessun permesso nuovo**: l'esportazione sta su `TEMPO_VISUALIZZA_TUTTI`, lo
+stesso del report a schermo. Un permesso separato renderebbe esprimibile «può
+leggere il consuntivo ma non portarselo via», che non si può far rispettare —
+chi legge può sempre copiare — e che quindi mentirebbe a chi lo configura.
+
+### 2.13 I nomi sono in italiano
 
 Classi, campi, tabelle, pacchetti, classi CSS. I commenti spiegano il
 **perché**, non il *cosa*. È una convenzione del progetto e conviene seguirla:
@@ -356,6 +407,10 @@ monte ore scrivendo un `movimento_ore` (2.4).
 |---|---|---|
 | `GET` | `/api/report/persone` | `TEMPO_VISUALIZZA_TUTTI` |
 | `GET` | `/api/report/persone/{utenteId}` | `TEMPO_VISUALIZZA_TUTTI` |
+| `GET` | `/api/report/persone/esportazione.csv` | `TEMPO_VISUALIZZA_TUTTI` |
+| `GET` | `/api/report/persone/esportazione.pdf` | `TEMPO_VISUALIZZA_TUTTI` |
+| `GET` | `/api/report/persone/{utenteId}/esportazione.csv` | `TEMPO_VISUALIZZA_TUTTI` |
+| `GET` | `/api/report/persone/{utenteId}/esportazione.pdf` | `TEMPO_VISUALIZZA_TUTTI` |
 | `GET` | `/api/tempo/utente/{utenteId}` | `TEMPO_VISUALIZZA_TUTTI`, `TEMPO_VISUALIZZA_LAVORO` |
 | `GET` | `/api/tempo/da-confermare` | `TEMPO_VISUALIZZA_TUTTI` |
 
@@ -381,151 +436,50 @@ scostamenti di 2.2.
 
 ## 4. L'infrastruttura
 
-Tre percorsi, e **uno solo è quello di produzione**.
+> **Il deploy è da rifare.** Tutto quello che riguardava il rilascio —
+> `compose.prod.yml`, `db-init/`, `k8s/`, il profilo `prod`
+> dell'applicazione, RILASCIO.md e CONSEGNA.md — descriveva un'installazione
+> su **un server singolo in LAN**, e non è in linea con il modo in cui
+> l'organizzazione rilascia: repository nell'organizzazione, CI condivisa,
+> stack su Portainer, un nome DNS dietro il proxy aziendale. È stato tolto
+> invece di essere lasciato lì a dire una cosa che non vale più, e si
+> ricostruisce quando saranno noti registry, database e aggancio alla CI
+> condivisa. La storia di git lo tiene: `git log -- compose.prod.yml`.
+>
+> ⚠️ **Finché non è rifatto, il profilo `prod` non esiste.** Avviare il
+> backend con `SPRING_PROFILES_ACTIVE=prod` non fallisce: semplicemente non
+> trova nessuna proprietà da sovrascrivere, quindi resta con quelle di
+> sviluppo — Hibernate che riscrive lo schema e il seed dei dati di prova.
+> Su un database vero è il guasto peggiore di tutti, perché non somiglia a un
+> errore. Da qui in avanti si avvia **solo in sviluppo**.
 
 | file | a cosa serve | stato |
 |---|---|---|
 | `docker-compose.yml` | sviluppo: `db` + `phpmyadmin`, più `backend`/`frontend` sotto il profilo `app` | in uso |
-| `compose.prod.yml` | **il server**: un host, tre servizi, una porta pubblicata | in uso |
-| `k8s/` | manifest per un cluster | **scheletro mai eseguito** |
-| `db-init/10-utenze.sh` | le due utenze del database, alla nascita del volume | in uso (solo prod) |
 | `frontend/nginx.conf` | proxy `/api`, ripiego sull'indice, intestazioni di sicurezza | dentro l'immagine |
-| `.github/workflows/ci.yml` | test, tipi, profilo prod, e lo stack di produzione vero | in uso |
+| `.github/workflows/ci.yml` | test con MySQL vero, tipi e build del frontend | in uso |
 
-### 4.1 Perché due file di compose e non due profili
+Quello che **resta valido** e che il deploy nuovo dovrà rispettare, perché
+sono scelte dell'applicazione e non dell'infrastruttura:
 
-`docker-compose.yml` **non** attiva `SPRING_PROFILES_ACTIVE=prod`. Quindi
-Flyway esegue anche `db/dev` e `ddl-auto` resta `update`: due comportamenti così
-diversi non devono stare a tre righe di distanza, dove si sceglie quello
-sbagliato per distrazione. Il percorso di sviluppo non diventa quello di
-produzione aggiungendo un flag — è un altro file.
+- il cookie di sessione dietro HTTPS vuole `COOKIE_SECURE=true` — è il
+  valore predefinito, e serve non sovrascriverlo (§2.1);
+- la catena proxy → nginx → backend è già corretta:
+  `server.forward-headers-strategy=framework` e la mappa `$proto_originale`
+  in `nginx.conf`;
+- lo schema lo costruisce **Flyway all'avvio**, mai Hibernate e mai a mano
+  (§2.8);
+- l'utenza dell'applicazione non deve poter toccare lo schema: è la
+  separazione in due utenze descritta in §2.8, che il deploy nuovo dovrà
+  ricreare nel modo che l'organizzazione usa;
+- il seed di sviluppo è escluso dall'artefatto dal `maven-jar-plugin`, e
+  quella riga non dipende da nessun file di deploy.
 
-Le differenze che contano:
-
-| | sviluppo | produzione |
-|---|---|---|
-| dati di prova (`db/dev`) | caricati | esclusi, e **assenti dal jar** |
-| schema | `ddl-auto=update` | `validate`: non parte se le entità divergono |
-| primo utente | i sette del seed | `GESTIONALE_AMMINISTRATOREINIZIALE_*`, solo su tabella vuota |
-| Swagger | aperto | spento |
-| utenze del database | una | **due**, DML e DDL separati |
-| porta del database | `3306` pubblicata | nessuna |
-| phpMyAdmin | c'è | **non c'è** |
-| cookie | normale | `${COOKIE_SECURE:true}` |
-| volume dei dati | bind mount `./.data/mysql` | volume nominato `dati-mysql` |
-
-Il bind mount in sviluppo è comodo (si guarda, si cancella); in produzione un
-volume nominato evita i problemi di lock del datadir su filesystem montato e
-non se ne va con un `rm -rf` della cartella del progetto.
-
-### 4.2 Quello che `compose.prod.yml` garantisce
-
-- **`${VAR:?messaggio}`** sui segreti: `docker compose up` si ferma *prima* di
-  avviare qualunque cosa se una chiave del `.env` manca, e dice quale. Senza il
-  `:?`, Spring partirebbe con il segnaposto non risolto e l'errore incolperebbe
-  il database — «Access denied for user '${DB_USERNAME}'».
-- **`depends_on: condition: service_healthy`** sul database, e
-  `service_started` fra frontend e backend: nginx deve poter servire la pagina
-  mentre il backend applica le migrazioni, altrimenti durante un riavvio lungo
-  il browser non trova nessuno invece di trovare l'applicazione che dice che il
-  server non risponde.
-- **Nessun `container_name`**, al contrario dello sviluppo: un nome fisso è
-  unico per tutto il motore Docker, e i due mondi non potrebbero convivere
-  sulla stessa macchina.
-- **Healthcheck veri**: quello del backend interroga
-  `/actuator/health/readiness`, che comprende il datasource — quindi si accorge
-  di un backend vivo che ha perso il database, cosa che una prova sulla porta
-  TCP non vedeva. `curl` è installato nell'immagine apposta: `eclipse-temurin`
-  non lo ha.
-- **Immagini non-root dove si può**: il backend gira come UID 10001, dichiarato
-  nel `Dockerfile` e non solo nel `securityContext` di k8s, così vale comunque
-  lo si avvii. Il frontend resta root perché `nginx:alpine` scrive il pid e poi
-  scende a `nginx` da sé; per averlo non-root serve `nginx-unprivileged`, che è
-  un cambio di immagine e di porta.
-
-### 4.3 Quello che non fa, e resta da decidere
-
-- **HTTPS.** Il frontend ascolta in HTTP, quindi `COOKIE_SECURE: "false"`. Con
-  `true` e senza TLS il login risponde 200 e ogni richiesta successiva è
-  anonima, senza nessun errore che lo spieghi. `Strict-Transport-Security` è
-  deliberatamente **assente** da `nginx.conf`: su un server interno in HTTP si
-  renderebbe irraggiungibili da ogni postazione che abbia aperto la pagina una
-  volta, e non si disfa cancellando la riga. Entrambe si sistemano il giorno
-  del certificato, insieme.
-- **La copia dei dati.** Vivono nel volume `dati-mysql` e lì restano: copiarli
-  altrove, **e provare che si rimettano dentro**, è lavoro
-  dell'amministratore di sistema.
-- **I tetti di memoria.** Nessun `deploy.resources.limits`, su un server che
-  compila da sé: durante un `up -d --build` convivono Maven, Node, il backend
-  vecchio e MySQL, e se la RAM finisce è il kernel a scegliere la vittima — che
-  può essere `mysqld` nel mezzo di una migrazione.
-- **La rotazione dei log** dei container, e `docker image prune` dopo gli
-  aggiornamenti.
-- **L'avvio automatico dopo un riavvio del server.** `restart: unless-stopped`
-  riavvia i **container**, non il demone Docker. Su Linux serve
-  `systemctl enable docker` — è il passo che si salta, e lo verifica la Fase 1
-  di CONSEGNA.md. Su **Windows con Docker Desktop** serve una sessione utente
-  aperta, quindi dopo un riavvio il gestionale resta giù finché qualcuno non
-  fa il login: è una ragione in più per installare su Linux.
-
-### 4.4 Kubernetes: cosa c'è e cosa manca
-
-I manifest in `k8s/` descrivono namespace, Deployment e Service per backend e
-frontend, un Ingress con cert-manager, probe, `securityContext` e limiti di
-risorse. **Non sono mai stati eseguiti**, e prima di provarci va saputo che:
-
-- **non contengono il database**: `DB_URL` punta a un host esterno
-  (`CAMBIAMI-host-del-database`), quindi presuppongono un MySQL gestito fuori
-  dal cluster — e lì `db-init/10-utenze.sh` non gira, perciò le due utenze
-  vanno create a mano (la procedura è in RILASCIO.md §10);
-- **il Secret è in chiaro** in un file versionato, con valori `CAMBIAMI`. Per
-  un uso vero serve SealedSecrets, SOPS o External Secrets: così com'è, invita
-  a committare la password del server;
-- **`frontend: replicas: 2`** va bene, ma `backend: replicas: 1` **non si può
-  alzare**: le sessioni stanno nella memoria del processo (2.1);
-- **non c'è NetworkPolicy**, quindi qualunque pod del cluster potrebbe parlare
-  al backend sulla 8080 scavalcando nginx — e con lui le intestazioni di
-  sicurezza. In compose lo impedisce la rete interna, in k8s no.
-
-La `nginx.conf` sta **dentro l'immagine** e la ConfigMap la monta sullo stesso
-percorso: chi deve cambiarla senza ricostruire l'immagine continua a poterlo
-fare, e chi avvia l'immagine da sola ha un frontend che funziona comunque.
-
-### 4.5 La CI è l'unica prova che il rilascio stia in piedi
-
-`ci.yml` ha quattro lavori, e **non** provano la stessa cosa:
-
-| lavoro | prova | quando |
-|---|---|---|
-| `build` | compilazione e test contro un MySQL vero | sempre |
-| `frontend` | `oxlint` e `tsc -b` | sempre |
-| `profilo-produzione` | il jar avviato **con il profilo prod** su schema migrato senza `db/dev`, utenze separate, login dell'amministratore iniziale | sempre |
-| `stack-di-produzione` | i due Dockerfile, `compose.prod.yml`, `db-init`, nginx e il proxy: il rilascio vero | solo su `deploy` o a mano |
-
-`profilo-produzione` esiste perché `ddl-auto=validate` è il controllo più
-importante del profilo prod, e il lavoro `build` gira **senza** profilo, cioè
-con `update`, che una divergenza la sistema da sé in silenzio: senza quel
-lavoro, la prima esecuzione di `validate` sarebbe stata in produzione, su un
-container che non parte.
-
-`stack-di-produzione` controlla tre invarianti che un avvio riuscito **non**
-garantisce: un solo utente nella tabella `utente` (`db/dev` non è entrato),
-`/v3/api-docs` a 404 interrogato dall'interno, e nessuna porta pubblicata dal
-servizio `db`. Verifica anche che il cookie **regga una seconda richiesta**,
-perché il login risponde 200 anche quando il cookie non torna indietro.
-
-> ⚠️ Il verde della CI non impedisce da sé di unire una PR rossa: serve che il
-> controllo sia dichiarato obbligatorio in *Settings → Branches* su `deploy`.
-> Senza quel passo la pipeline informa, non protegge.
-
----
 
 ## 5. Dove continuare
 
 | | |
 |---|---|
 | avviare in locale, dati di prova, diagnostica | [SVILUPPO.md](SVILUPPO.md) |
-| il *perché* del rilascio e la diagnostica del server | [RILASCIO.md](resources/RILASCIO.md) |
-| la sequenza del giorno della consegna | [CONSEGNA.md](resources/CONSEGNA.md) |
 | il monte ore in dettaglio | [`MD files/monte_ore_report.md`](resources/MD%20files/done/monte_ore_report.md) |
 | il calendario lavorativo | [calendario.md](resources/calendario.md) |

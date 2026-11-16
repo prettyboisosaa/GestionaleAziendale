@@ -39,8 +39,8 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  * {@code curl -i} sul login, e il controllo e' in {@code ci.yml} perche' un
  * controllo che si puo' dimenticare non vale.
  *
- * <p>I valori non sono scritti a mano: si leggono da dove stanno gia',
- * {@code application.properties} e {@code application-prod.properties}. Il
+ * <p>I valori non sono scritti a mano: si leggono da dove stanno gia', cioe'
+ * da {@code application.properties} e dal profilo di produzione. Il
  * contrario - valori fissi nel codice - renderebbe quelle righe configurazione
  * morta, che qualcuno un giorno cambierebbe senza ottenere niente. Il bean non
  * <em>decide</em>: applica a mano cio' che e' gia' dichiarato, invece di
@@ -51,10 +51,15 @@ import org.springframework.session.web.http.DefaultCookieSerializer;
  * raccontare: quella variabile ha il valore predefinito sicuro e vive solo nel
  * profilo di produzione. Letta qui, metterebbe il cookie {@code Secure} anche
  * in sviluppo, su {@code http://localhost} - dove il browser lo accetta e poi
- * non lo rimanda mai, e il gestionale si rompe nel modo che RILASCIO.md
- * descrive alla riga «il login risponde 200 ma ogni pagina richiede di nuovo
- * l'accesso». La property, invece, in produzione vale gia'
+ * non lo rimanda mai, e il gestionale si rompe in un modo che non somiglia a
+ * un errore: il login risponde 200 e ogni pagina successiva richiede di nuovo
+ * l'accesso. La property, invece, in produzione vale
  * {@code ${COOKIE_SECURE:true}} e in sviluppo e' assente, cioe' falsa.
+ *
+ * <p>⚠️ Il profilo di produzione al momento **non esiste**: e' uscito insieme
+ * al deploy vecchio, e il deploy nuovo dovra' rimetterlo. Questa classe
+ * continua a funzionare perche' legge la property, che in sua assenza e'
+ * semplicemente assente.
  *
  * <p>Sta in una classe sua e non in {@link ConfigurazioneSicurezza} perche'
  * dieci {@code @WebMvcTest} importano quella: un bean di Spring Session li'

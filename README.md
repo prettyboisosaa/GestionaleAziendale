@@ -38,8 +38,6 @@ Utenti di prova, indirizzi dei servizi e diagnostica: **[SVILUPPO.md](SVILUPPO.m
 |---|---|
 | **[SVILUPPO.md](SVILUPPO.md)** | come lo avvio, con che utenti entro, perché non parte, come scrivo una migrazione |
 | **[ARCHITETTURA.md](ARCHITETTURA.md)** | perché è fatto così, quali rotte espone e con quali permessi, come è composta l'infrastruttura |
-| **[RILASCIO.md](resources/RILASCIO.md)** | perché il rilascio è fatto così, e la diagnostica del server |
-| **[CONSEGNA.md](resources/CONSEGNA.md)** | la sequenza del giorno della consegna, dall'SSH al gestionale in uso |
 | [`MD files/`](resources/MD%20files/) · [`design system/`](resources/design%20system/) · [calendario.md](resources/calendario.md) | i documenti di progetto per singola funzionalità |
 
 ---
@@ -87,28 +85,25 @@ ruoli.
 
 ## In produzione
 
-Un host, tre container, **una sola porta pubblicata**:
+**Non c'è ancora un modo di rilasciare.** Quello che c'era — un host in LAN con
+`compose.prod.yml`, le utenze create da `db-init/`, il profilo `prod` e le sue
+procedure — è stato tolto: descriveva un'installazione che non è in linea con il
+modo in cui l'organizzazione rilascia (repository nell'organizzazione, CI
+condivisa, stack su Portainer, un nome DNS dietro il proxy aziendale).
 
-```bash
-cp .env.example .env            # poi si riempiono i cinque valori
-docker compose -f compose.prod.yml up -d --build
-```
+Si ricostruisce come «deploy nuovo» quando saranno noti il registry delle
+immagini, dove vive il database e come si aggancia la CI condivisa. Quello che
+il deploy nuovo dovrà rispettare — e che vale ancora, perché riguarda
+l'applicazione e non l'infrastruttura — è elencato in
+[ARCHITETTURA §4](ARCHITETTURA.md#4-linfrastruttura).
 
-**Non si usa `docker-compose.yml`**, nemmeno con `--profile app`: quel percorso
-non attiva il profilo `prod`, quindi carica i dati di prova e lascia a Hibernate
-la riscrittura dello schema. Le differenze fra i due file, riga per riga, sono
-in [ARCHITETTURA §4](ARCHITETTURA.md#4-linfrastruttura); la procedura vera è in
-[CONSEGNA.md](resources/CONSEGNA.md).
+> ⚠️ Nel frattempo si avvia **solo in sviluppo**. Il profilo `prod` non esiste
+> più: avviare con `SPRING_PROFILES_ACTIVE=prod` non fallisce, trova solo le
+> proprietà di sviluppo — Hibernate che riscrive lo schema e i dati di prova.
+> Su un database vero è il guasto peggiore, perché non somiglia a un errore.
 
-Tre cose da sapere prima di toccare il server:
-
-- le **due utenze di database** (`gestionale` solo DML, `gestionale_flyway`
-  anche DDL) nascono da `db-init/10-utenze.sh` **solo alla creazione del
-  volume**: su un database che esiste già si creano a mano, RILASCIO.md §10;
-- il primo rilascio è in **HTTP**, quindi `COOKIE_SECURE: "false"`. Il cookie di
-  sessione viaggia in chiaro: è una decisione, ed è scritta;
-- **`down -v` cancella il database.** È a due caratteri da un comando che si usa
-  davvero.
+Quello che si può recuperare dalla storia, quando servirà:
+`git log --diff-filter=D -- compose.prod.yml db-init k8s resources/RILASCIO.md`.
 
 ---
 
@@ -130,14 +125,11 @@ GestionaleAziendale/
 │       ├── api/          il wrapper di fetch e la traduzione degli errori
 │       ├── componenti/   barra superiore e rotte protette
 │       └── stato/        lo stato condiviso
-├── db-init/              le utenze del database di produzione
-├── k8s/                  manifest per un cluster — scheletro, mai eseguito
 ├── resources/            documentazione e materiale di progetto
-│   ├── RILASCIO.md  CONSEGNA.md  calendario.md
+│   ├── calendario.md     il calendario lavorativo
 │   ├── MD files/         i documenti per singola funzionalità
 │   ├── design system/    le tavole del disegno
 │   └── postman/          collezioni per provare le API a mano
-├── compose.prod.yml      il server
 └── docker-compose.yml    lo sviluppo
 ```
 

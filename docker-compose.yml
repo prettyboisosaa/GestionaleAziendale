@@ -42,7 +42,11 @@ services:
     # Flyway esegue anche db/dev e il database nasce con sette utenti di prova
     # fra cui un amministratore con la password scritta in chiaro nel
     # sorgente, e ddl-auto resta "update", cioe' Hibernate che riscrive lo
-    # schema da se'. Per il server vero c'e' compose.prod.yml.
+    # schema da se'.
+    #
+    # Al momento e' l'UNICO modo di avviarlo: il rilascio e' stato tolto e va
+    # rifatto (ARCHITETTURA §4). Finche' non c'e', questo file non va portato
+    # su nessuna macchina che non sia quella di chi sviluppa.
     profiles: ["app"]
     build: ./backend
     container_name: gestionale-backend
