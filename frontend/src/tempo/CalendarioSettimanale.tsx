@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useImperativeHandle, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import FullCalendar from '@fullcalendar/react'
 import timeGridPlugin from '@fullcalendar/timegrid'
 import interactionPlugin from '@fullcalendar/interaction'
@@ -70,6 +77,23 @@ import { tintaLavoro } from '../stato/stati'
 export type ManicoSettimana = {
   /** Apre il pannello di scrittura su oggi, vuoto. */
   nuovaRegistrazione: () => void
+  /**
+   * Apre il pannello di attribuzione su una registrazione rimasta senza
+   * appartenenza.
+   *
+   * Serve ai due posti da cui si arriva a quelle ore senza passare per la
+   * griglia: l'avviso in cima alla dashboard, che è il solo modo di
+   * raggiungere una registrazione più vecchia della settimana mostrata, e la
+   * scheda del timer in barra laterale.
+   *
+   * Prende l'**identificativo** e non la riga: chi preme quei pulsanti ha in
+   * mano `tempo`, che è una fotografia scattata dall'ultima scrittura, mentre
+   * la griglia ha la settimana appena letta. Passare la riga vorrebbe dire
+   * aprire il pannello su un dato più vecchio di quello che si vede dietro.
+   * Se la registrazione non è nella settimana caricata — perché è di tre
+   * settimane fa — la griglia ci si sposta sopra e la apre di lì.
+   */
+  attribuisci: (idSessione: number, giorno: string) => void
 }
 
 export default function CalendarioSettimanale({
@@ -140,6 +164,26 @@ export default function CalendarioSettimanale({
    * stesso schema della barra del timer in testata.
    */
   const [adesso, setAdesso] = useState(() => Date.now())
+  /**
+   * La registrazione da attribuire appena la settimana che la contiene è in
+   * pagina.
+   *
+   * Un'attribuzione chiesta da fuori può riguardare una settimana che la
+   * griglia non sta mostrando — un'ora dimenticata tre settimane fa — e la
+   * riga da passare al pannello la si ha solo dopo averla letta. Si sposta la
+   * vista, si aspetta la lettura, si apre.
+   *
+   * In un `ref` e non in uno stato: non si disegna niente con questo valore,
+   * serve solo a far ritrovare l'attesa a `carica` quando la risposta arriva.
+   * In stato sarebbe un effetto che apre il pannello guardando la settimana,
+   * cioè un secondo giro di disegno per una cosa che si sa già nel momento in
+   * cui i dati entrano.
+   */
+  const attesaDiAttribuzione = useRef<number | null>(null)
+  /** L'ultima settimana letta, per rispondere subito se è già quella giusta. */
+  const ultimaSettimana = useRef<SettimanaDiTempo | null>(null)
+  /** La griglia, per spostarla su una settimana che non è quella mostrata. */
+  const griglia = useRef<FullCalendar>(null)
   const notifiche = useNotifiche()
 
   /** Vero se una sessione di questa settimana sta ancora scorrendo. */
@@ -150,7 +194,24 @@ export default function CalendarioSettimanale({
   const carica = useCallback(
     (quale: string) =>
       miaSettimana(quale)
-        .then(setSettimana)
+        .then((letta) => {
+          setSettimana(letta)
+          ultimaSettimana.current = letta
+
+          // Se qualcuno aspettava questa settimana per attribuire, il pannello
+          // si apre adesso, sulla riga appena letta — non su quella che chi ha
+          // premuto aveva in mano, che viene dall'ultima scrittura e può
+          // essere più vecchia di quello che si vede.
+          const attesa = attesaDiAttribuzione.current
+          if (attesa === null) {
+            return
+          }
+          const trovata = letta.sessioni.find((sessione) => sessione.id === attesa)
+          if (trovata !== undefined) {
+            attesaDiAttribuzione.current = null
+            setApertura({ tipo: 'attribuisci', sessione: trovata })
+          }
+        })
         .catch((motivo: unknown) => onErrore(testo(motivo))),
     [onErrore],
   )
@@ -165,15 +226,22 @@ export default function CalendarioSettimanale({
   }, [giorno, tempo, carica])
 
   // Il blocco della sessione che scorre deve crescere, ma quando non ce n'è
-  // una non c'è niente da ridisegnare: il tick parte solo allora, come in
-  // testata, e mezzo minuto basta per una griglia a mezz'ore.
+  // una non c'è niente da ridisegnare: il tick parte solo allora, e dieci
+  // secondi bastano per una griglia a mezz'ore.
+  //
+  // **Non mentre c'è un pannello aperto sopra.** Ogni tick ridisegna questo
+  // componente, e il pannello di registrazione è un suo figlio: chi sta
+  // compilando quel modulo se lo vedrebbe ridisegnare sotto le dita ogni dieci
+  // secondi per far crescere di due pixel un blocco che in quel momento è
+  // coperto. Appena il pannello si chiude il tick riparte, e il blocco
+  // ritrova l'altezza giusta al primo colpo.
   useEffect(() => {
-    if (!scorre) {
+    if (!scorre || apertura !== null) {
       return
     }
     const tick = setInterval(() => setAdesso(Date.now()), 10_000)
     return () => clearInterval(tick)
-  }, [scorre])
+  }, [scorre, apertura])
 
   /**
    * FullCalendar avvisa a ogni cambio di periodo. `startStr` è il primo
@@ -290,6 +358,20 @@ export default function CalendarioSettimanale({
         fine: `${String(dalle + 1).padStart(2, '0')}:00`,
       })
     },
+    attribuisci(idSessione, giornoSessione) {
+      // Se è già in pagina si apre subito: spostare la vista su una settimana
+      // che si sta già guardando non farebbe rileggere niente, e l'attesa
+      // resterebbe appesa.
+      const gia = ultimaSettimana.current?.sessioni.find(
+        (sessione) => sessione.id === idSessione,
+      )
+      if (gia !== undefined) {
+        setApertura({ tipo: 'attribuisci', sessione: gia })
+        return
+      }
+      attesaDiAttribuzione.current = idSessione
+      griglia.current?.getApi().gotoDate(giornoSessione)
+    },
   }), [])
 
   /**
@@ -343,33 +425,43 @@ export default function CalendarioSettimanale({
     }
   }
 
-  const eventi: EventInput[] = (settimana?.sessioni ?? []).map((sessione) => ({
-    id: String(sessione.id),
-    // Senza task il titolo è l'etichetta dell'attività: è la sola cosa che
-    // nomini quel blocco, e un rettangolo senza titolo non si legge.
-    title: sessione.task ?? ETICHETTA_ATTIVITA[sessione.tipoAttivita],
-    start: sessione.avviataIl,
-    // Una sessione aperta si disegna fino ad adesso: è l'unico blocco della
-    // griglia che sta ancora crescendo, e senza una fine non avrebbe altezza.
-    end: sessione.chiusaIl ?? istanteLocale(new Date(adesso)),
-    // Una sessione che sta scorrendo non si trascina e non si allunga: la sua
-    // fine non esiste ancora — quella disegnata è «adesso», che cresce da sé —
-    // e il server rifiuta una correzione su di essa. Il pannello dice già di
-    // metterla in pausa prima di toccarne gli orari.
-    editable: sessione.chiusaIl !== null,
-    classNames: classiSessione(sessione),
-    extendedProps: {
-      // In coda al titolo: il codice del lavoro se c'è, altrimenti niente —
-      // un'attività interna non ne ha uno, e un trattino non direbbe nulla.
-      codiceLavoro: sessione.codiceLavoro,
-      // La descrizione finisce nel `title` del blocco, cioè nel suggerimento
-      // del browser: su una griglia a fasce orarie un blocco di mezz'ora non
-      // ha lo spazio per una riga di testo, e troncarla la renderebbe
-      // illeggibile. Chi vuole leggerla apre il pannello o ci passa sopra.
-      descrizione: sessione.descrizione,
-      attivita: ETICHETTA_ATTIVITA[sessione.tipoAttivita],
-    },
-  }))
+  // Memorizzati, e non ricalcolati a ogni disegno. FullCalendar confronta
+  // l'elenco che riceve per decidere che cosa ridisegnare: un array nuovo a
+  // ogni render — e questo componente ne fa uno a ogni clic della pagina che
+  // lo contiene — gli fa riprocessare tutti i blocchi della settimana per
+  // niente. Le due cose che li cambiano davvero sono le sessioni lette e
+  // l'istante a cui arriva quella in corso.
+  const eventi: EventInput[] = useMemo(
+    () =>
+      (settimana?.sessioni ?? []).map((sessione) => ({
+        id: String(sessione.id),
+        // Senza task il titolo è l'etichetta dell'attività: è la sola cosa che
+        // nomini quel blocco, e un rettangolo senza titolo non si legge.
+        title: sessione.task ?? ETICHETTA_ATTIVITA[sessione.tipoAttivita],
+        start: sessione.avviataIl,
+        // Una sessione aperta si disegna fino ad adesso: è l'unico blocco della
+        // griglia che sta ancora crescendo, e senza una fine non avrebbe altezza.
+        end: sessione.chiusaIl ?? istanteLocale(new Date(adesso)),
+        // Una sessione che sta scorrendo non si trascina e non si allunga: la sua
+        // fine non esiste ancora — quella disegnata è «adesso», che cresce da sé —
+        // e il server rifiuta una correzione su di essa. Il pannello dice già di
+        // metterla in pausa prima di toccarne gli orari.
+        editable: sessione.chiusaIl !== null,
+        classNames: classiSessione(sessione),
+        extendedProps: {
+          // In coda al titolo: il codice del lavoro se c'è, altrimenti niente —
+          // un'attività interna non ne ha uno, e un trattino non direbbe nulla.
+          codiceLavoro: sessione.codiceLavoro,
+          // La descrizione finisce nel `title` del blocco, cioè nel suggerimento
+          // del browser: su una griglia a fasce orarie un blocco di mezz'ora non
+          // ha lo spazio per una riga di testo, e troncarla la renderebbe
+          // illeggibile. Chi vuole leggerla apre il pannello o ci passa sopra.
+          descrizione: sessione.descrizione,
+        attivita: ETICHETTA_ATTIVITA[sessione.tipoAttivita],
+      },
+    })),
+    [settimana, adesso],
+  )
 
   const vuota = settimana !== null && settimana.sessioni.length === 0
   /** Fuori dalla settimana corrente la griglia si guarda e non si tocca. */
@@ -398,6 +490,7 @@ export default function CalendarioSettimanale({
         }
       >
         <FullCalendar
+          ref={griglia}
           plugins={[timeGridPlugin, interactionPlugin]}
           locale={itLocale}
           initialView="timeGridWeek"
@@ -531,7 +624,13 @@ export default function CalendarioSettimanale({
           apertura={apertura}
           task={task}
           lavori={lavori}
-          onChiudi={() => setApertura(null)}
+          onChiudi={() => {
+            setApertura(null)
+            // Un'attribuzione chiesta da fuori e poi abbandonata non deve
+            // restare in attesa: riaprirebbe il pannello al primo ricarico
+            // della settimana, su un gesto di cinque minuti prima.
+            attesaDiAttribuzione.current = null
+          }}
           onFatto={onScritto}
         />
       )}
@@ -580,16 +679,32 @@ export default function CalendarioSettimanale({
               : []),
           ]}
           // Una sessione che scorre non si corregge e non si annulla da qui:
-          // va prima messa in pausa, ed è la stessa regola che il pannello fa
+          // va prima fermata, ed è la stessa regola che il pannello fa
           // valere. Offrire le azioni per poi rifiutarle sarebbe peggio che
           // non offrirle.
+          //
+          // **Attribuire fa eccezione, ed è il punto.** Una registrazione del
+          // timer senza appartenenza si attribuisce anche mentre scorre: gli
+          // orari non si toccano comunque — quelli li sta misurando il timer —
+          // e appena premuto avvia si sa già a che cosa si sta lavorando.
+          // Aspettare la pausa per poterlo dire è il modo di dimenticarsene.
+          etichettaModifica={
+            anteprima.sessione.tipoAttivita === 'DA_ATTRIBUIRE'
+              ? 'Attribuisci queste ore'
+              : 'Modifica'
+          }
           onModifica={
-            anteprima.sessione.chiusaIl === null
-              ? undefined
-              : () => {
-                  setApertura({ tipo: 'correggi', sessione: anteprima.sessione })
+            anteprima.sessione.tipoAttivita === 'DA_ATTRIBUIRE'
+              ? () => {
+                  setApertura({ tipo: 'attribuisci', sessione: anteprima.sessione })
                   setAnteprima(null)
                 }
+              : anteprima.sessione.chiusaIl === null
+                ? undefined
+                : () => {
+                    setApertura({ tipo: 'correggi', sessione: anteprima.sessione })
+                    setAnteprima(null)
+                  }
           }
           onElimina={
             anteprima.sessione.chiusaIl === null

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { Suspense, lazy } from 'react'
 import PaginaLogin from './autenticazione/PaginaLogin'
 import { io, logout } from './autenticazione/api'
 import { quandoLaSessioneScade } from './api/http'
@@ -8,22 +9,40 @@ import type { SituazioneTempo } from './tempo/api'
 import type { UtenteCorrente } from './autenticazione/api'
 import Intestazione from './componenti/Intestazione'
 import Protetta from './componenti/Protetta'
-import PaginaUtenti from './utente/PaginaUtenti'
-import PaginaProfilo from './utente/PaginaProfilo'
+
 import ConfermaUscita from './componenti/ConfermaUscita'
 import Sidebar from './componenti/Sidebar'
 import ContenitoreNotifiche from './componenti/Notifiche'
+import IsolaTimer from './tempo/IsolaTimer'
 import { useSchermoStretto } from './componenti/schermo'
-import PaginaNuovoUtente from './utente/PaginaNuovoUtente'
-import PaginaPermessiUtente from './utente/PaginaPermessiUtente'
-import PaginaLavori from './lavoro/PaginaLavori'
-import PaginaNuovoLavoro from './lavoro/PaginaNuovoLavoro'
-import PaginaLavoro from './lavoro/PaginaLavoro'
-import PaginaRichiesteOre from './ore/PaginaRichiesteOre'
-import PaginaDashboard from './dashboard/PaginaDashboard'
-import PaginaMieAssenze from './assenza/PaginaMieAssenze'
-import PaginaAssenze from './assenza/PaginaAssenze'
-import PaginaReport from './report/PaginaReport'
+/**
+ * Le schermate si caricano **quando si aprono**, non all'avvio.
+ *
+ * Erano tutte importate qui, quindi finivano in un pacchetto solo: chi apriva
+ * la pagina di accesso scaricava anche le due griglie di FullCalendar, la
+ * schermata dei permessi e i consuntivi — roba che non avrebbe guardato quel
+ * giorno e forse mai, perché metà di quelle pagine stanno dietro un permesso
+ * che non ha. Il pacchetto cresceva con l'applicazione e nessuno se ne
+ * accorgeva, perché il tempo che costa è quello del primo caricamento.
+ *
+ * `PaginaLogin` resta importata normalmente, ed è l'eccezione che conferma la
+ * regola: è la prima cosa che si vede, e farla arrivare in un secondo giro di
+ * rete vorrebbe dire mostrare un riquadro d'attesa al posto del modulo di
+ * accesso. Tutto il resto si vede solo dopo essere entrati, quando il
+ * browser ha già avuto tempo di prendersi il pezzo che serve.
+ */
+const PaginaUtenti = lazy(() => import('./utente/PaginaUtenti'))
+const PaginaProfilo = lazy(() => import('./utente/PaginaProfilo'))
+const PaginaNuovoUtente = lazy(() => import('./utente/PaginaNuovoUtente'))
+const PaginaPermessiUtente = lazy(() => import('./utente/PaginaPermessiUtente'))
+const PaginaLavori = lazy(() => import('./lavoro/PaginaLavori'))
+const PaginaNuovoLavoro = lazy(() => import('./lavoro/PaginaNuovoLavoro'))
+const PaginaLavoro = lazy(() => import('./lavoro/PaginaLavoro'))
+const PaginaRichiesteOre = lazy(() => import('./ore/PaginaRichiesteOre'))
+const PaginaDashboard = lazy(() => import('./dashboard/PaginaDashboard'))
+const PaginaMieAssenze = lazy(() => import('./assenza/PaginaMieAssenze'))
+const PaginaAssenze = lazy(() => import('./assenza/PaginaAssenze'))
+const PaginaReport = lazy(() => import('./report/PaginaReport'))
 import './App.css'
 
 /**
@@ -198,6 +217,12 @@ export default function App() {
           sta fuori dalle rotte perché una pastiglia non deve sparire quando
           si cambia schermata. */}
       <ContenitoreNotifiche>
+      {/* Il timer, sopra tutto e centrato in alto.
+          Sta qui e non nella dashboard da cui si avvia: riguarda la giornata e
+          non la pagina che si sta guardando, e chi lo avvia e poi va a leggere
+          un lavoro deve continuare a vederlo. Dentro le notifiche perché
+          fermarlo ne annuncia una, con dentro la via d'uscita. */}
+      <IsolaTimer tempo={tempo} onTempo={setTempo} />
       {/* La navigazione è una barra laterale comune a tutta l'app, non più
           una riga di voci in testata: da chiusa è una colonna di icone, da
           aperta **spinge** il contenuto, che si stringe per farle posto. Da
@@ -205,8 +230,6 @@ export default function App() {
           sovrapposto, perché lì non c'è spazio da spartire. */}
       <Sidebar
         utente={utente}
-        tempo={tempo}
-        onTempo={setTempo}
         // «Esci» non esce: chiede. Chi lo preme per sbaglio con una task
         // avviata perde la pagina su cui stava lavorando, e un clic non è un
         // motivo sufficiente per chiudere una sessione.
@@ -229,6 +252,11 @@ export default function App() {
           />
         )}
 
+        {/* Il riquadro d'attesa mentre il pezzo della schermata arriva.
+            Una riga sola e tenue, non uno scheletro della pagina: su una rete
+            normale dura un battito di ciglia, e un finto contenuto che compare
+            e sparisce si nota più dell'attesa che nasconde. */}
+        <Suspense fallback={<p className="nota attesa-schermata">Un momento…</p>}>
         <Routes>
           <Route
             path="/dashboard"
@@ -245,7 +273,7 @@ export default function App() {
           />
           <Route
             path="/lavori/:id"
-            element={<PaginaLavoro utente={utente} tempo={tempo} onTempo={setTempo} />}
+            element={<PaginaLavoro utente={utente} onTempo={setTempo} />}
           />
           <Route
             path="/richieste-ore"
@@ -302,6 +330,7 @@ export default function App() {
           />
           <Route path="*" element={<Navigate to={iniziale} replace />} />
         </Routes>
+        </Suspense>
       </div>
       </ContenitoreNotifiche>
     </BrowserRouter>

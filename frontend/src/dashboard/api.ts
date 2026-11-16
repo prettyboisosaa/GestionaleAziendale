@@ -63,34 +63,17 @@ export type RiepilogoDashboard = {
   taskInConflitto: number[]
 }
 
-export type TipoEvento = 'TASK' | 'ASSENZA' | 'FESTIVITA'
-
-export type EventoCalendario = {
-  id: string
-  tipo: TipoEvento
-  titolo: string
-  inizio: string
-  /**
-   * L'ultimo giorno coperto, **compreso**. FullCalendar vuole invece una fine
-   * esclusiva per gli eventi a giornata intera: il giorno in più lo aggiunge
-   * il componente quando traduce, non il server.
-   */
-  fine: string
-  /** Lo stato della task o dell'assenza; null per le festività. */
-  stato: string | null
-  conflitto: boolean
-  url: string | null
-}
-
 export function miaDashboard(): Promise<RiepilogoDashboard> {
   return chiedi<RiepilogoDashboard>('/api/mia-dashboard')
 }
 
 /**
- * Gli eventi fra due date, estremi compresi. Si chiede solo l'intervallo
- * visibile: il calendario ricarica a ogni cambio di settimana o di mese, e una
- * risposta con l'anno intero crescerebbe senza che nessuno se ne accorga.
+ * Le mie task, senza i contatori: la sola cosa che serve a una tendina.
+ *
+ * Esiste accanto a {@link miaDashboard}, che le porta insieme a tutto il
+ * resto, perché chi deve solo riempire un elenco non deve farsi mandare anche
+ * i conti di una schermata che non sta guardando.
  */
-export function mioCalendario(da: string, a: string): Promise<EventoCalendario[]> {
-  return chiedi<EventoCalendario[]>(`/api/mio-calendario?da=${da}&a=${a}`)
+export function mieTask(): Promise<MiaTask[]> {
+  return chiedi<MiaTask[]>('/api/mie-task')
 }

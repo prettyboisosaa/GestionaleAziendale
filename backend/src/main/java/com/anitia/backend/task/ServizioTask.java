@@ -103,8 +103,14 @@ public class ServizioTask {
         // Su quale task sto lavorando adesso, se ne sto lavorando una. Una
         // lettura sola: di sessioni aperte ce n'e' al massimo una per
         // persona, quindi al massimo una di queste righe la mostra.
+        //
+        // ⚠️ `getTask()` puo' essere null: dal timer libero una sessione nasce
+        // aperta e **senza task**, e quelle ore non stanno ancora su nessuna
+        // riga di questo elenco. Nessuna, allora, si dice in corso — che e' la
+        // verita': si sta lavorando, ma non si e' ancora detto a che cosa.
         Long inCorso = sessioni.trovaInCorso(mio)
-                .map(sessione -> sessione.getTask().getId())
+                .map(SessioneTask::getTask)
+                .map(Task::getId)
                 .orElse(null);
 
         // Una data sola per tutta la risposta: «in ritardo» e «giorni alla

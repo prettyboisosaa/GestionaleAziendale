@@ -48,6 +48,15 @@ export type TipoAttivita =
   | 'AMMINISTRAZIONE'
   | 'TRASFERTA'
   | 'ALTRO'
+  /**
+   * Ore misurate dal timer che nessuno ha ancora classificato.
+   *
+   * Non è una categoria di lavoro ma l'assenza di una categoria: la scrive il
+   * timer libero della testata, e la toglie `attribuisci`. Per questo **non
+   * sta in `ATTIVITA`** e non compare in nessuna tendina — il server
+   * rifiuterebbe comunque di riceverla.
+   */
+  | 'DA_ATTRIBUIRE'
 
 /**
  * L'ordine della **tendina**, che non è quello dell'enum sul server.
@@ -56,6 +65,13 @@ export type TipoAttivita =
  * subito dopo perché sono la ragione per cui questo campo esiste, e `ALTRO`
  * ultimo perché è il ripiego: metterlo in mezzo lo farebbe scegliere a chi
  * non ha letto il resto.
+ *
+ * **`DA_ATTRIBUIRE` non c'è, e non è una dimenticanza**: è quello che resta
+ * quando non si è scelto, non una cosa da scegliere. Offrirlo vorrebbe dire
+ * permettere di svuotare a mano un'appartenenza, che non è correggere una
+ * registrazione ma lasciarla a metà — per disfarla c'è «Annulla». Il server
+ * lo rifiuta con `TIPO_NON_SCEGLIBILE`, e questa lista è il motivo per cui
+ * quel rifiuto non si vede mai.
  */
 export const ATTIVITA: TipoAttivita[] = [
   'LAVORO_TASK',
@@ -84,6 +100,7 @@ export const ETICHETTA_ATTIVITA: Record<TipoAttivita, string> = {
   AMMINISTRAZIONE: 'Amministrazione',
   TRASFERTA: 'Trasferta',
   ALTRO: 'Altro',
+  DA_ATTRIBUIRE: 'Da attribuire',
 }
 
 /**
@@ -108,6 +125,9 @@ export const TINTA_ATTIVITA: Record<TipoAttivita, string | null> = {
   AMMINISTRAZIONE: 'attivita-amministrazione',
   TRASFERTA: 'attivita-trasferta',
   ALTRO: 'attivita-altro',
+  // Non una decima tinta accanto alle altre: un blocco così **manca** di
+  // qualcosa, e si deve vedere a colpo d'occhio che manca.
+  DA_ATTRIBUIRE: 'attivita-da-attribuire',
 }
 
 /**
@@ -147,6 +167,7 @@ export const DESCRIZIONE_ATTIVITA: Record<TipoAttivita, string> = {
   AMMINISTRAZIONE: 'Pratiche, rapportini, gestione interna',
   TRASFERTA: 'Tempo di viaggio',
   ALTRO: 'Quando nessuna delle altre descrive quelle ore',
+  DA_ATTRIBUIRE: 'Ore misurate dal timer, ancora senza appartenenza',
 }
 
 /**
@@ -199,13 +220,23 @@ export type RigaSessione = {
   confermata: boolean
 }
 
-/** La task su cui il timer sta scorrendo adesso. */
+/**
+ * La registrazione su cui il timer sta scorrendo adesso.
+ *
+ * **Quattro campi possono essere null** — `taskId`, `task`, `lavoroId`,
+ * `codiceLavoro` — perché il timer parte anche senza dire su che cosa: finché
+ * quelle ore non sono attribuite, di loro si sa solo che stanno scorrendo.
+ * Quello che c'è sempre è `tipoAttivita`, che in quel caso vale
+ * `DA_ATTRIBUIRE` ed è la sola cosa da scrivere al posto del titolo.
+ */
 export type SessioneInCorso = {
   id: number
-  taskId: number
-  task: string
-  lavoroId: number
-  codiceLavoro: string
+  taskId: number | null
+  task: string | null
+  lavoroId: number | null
+  codiceLavoro: string | null
+  /** Che genere di attività è. Non è mai null. */
+  tipoAttivita: TipoAttivita
   /**
    * L'istante di avvio. Il tempo che scorre lo conta il browser da qui: un
    * numero calcolato dal server sarebbe vecchio di un secondo appena
@@ -221,6 +252,18 @@ export type SituazioneTempo = {
   /** Minuti già chiusi di oggi, la sessione in corso esclusa. */
   minutiOggi: number
   daConfermare: RigaSessione[]
+  /**
+   * Le registrazioni del timer rimaste senza appartenenza.
+   *
+   * Non si fonde con `daConfermare` in un elenco unico di «cose da
+   * sistemare»: una chiusura d'ufficio chiede di guardare un numero dedotto,
+   * questa chiede di dire a che cosa appartengono ore misurate bene. Due
+   * domande diverse con due risposte diverse.
+   *
+   * La sessione in corso non c'è, anche quando è da attribuire: sta già in
+   * `inCorso`, e vederla anche qui sembrerebbe un arretrato che non è.
+   */
+  daAttribuire: RigaSessione[]
 }
 
 /**
@@ -271,7 +314,27 @@ export function miaSettimana(giorno?: string): Promise<SettimanaDiTempo> {
 }
 
 /**
- * Comincia a lavorare su una task.
+ * Fa partire il timer senza dire su che cosa.
+ *
+ * È il pulsante della testata della dashboard, che ha preso il posto
+ * dell'«Avvia» sulla riga di ogni task. Nel calendario compare subito un
+ * blocco vuoto che cresce; a che cosa appartengono quelle ore lo dice dopo
+ * `attribuisci`, anche mentre il timer sta ancora scorrendo.
+ *
+ * Se un'altra sessione stava scorrendo, il server **la chiude**. Non c'è un
+ * 409 «stai già lavorando a»: senza una task non esiste una sessione «stessa»
+ * da riconoscere.
+ */
+export function avviaLibero(): Promise<SituazioneTempo> {
+  return chiedi<SituazioneTempo>('/api/mio-tempo/avvia', { method: 'POST' })
+}
+
+/**
+ * Comincia a lavorare su una task, nominandola.
+ *
+ * Avvia e attribuisce in un colpo solo. Nell'interfaccia non c'è più un
+ * pulsante che la chiami — il timer parte dalla testata — ma resta il modo di
+ * avviare una task per nome.
  *
  * Se un'altra stava scorrendo, il server **la chiude** senza chiedere niente:
  * passare da una task all'altra è un clic. Se la task era ancora da iniziare,
@@ -335,6 +398,41 @@ export function registraAttivita(attivita: NuovaAttivita): Promise<SituazioneTem
   return chiedi<SituazioneTempo>('/api/mio-tempo/sessioni', postJson(attivita))
 }
 
+/** Quello che si manda per dire a che cosa appartenevano delle ore. */
+export type NuovaAttribuzione = {
+  tipoAttivita: TipoAttivita
+  /** Richiesto se il tipo lo pretende, altrimenti null. */
+  taskId: number | null
+  /** Richiesto per la manutenzione cliente, ammesso altrove, null se nessuno. */
+  lavoroId: number | null
+  /** Sempre facoltativa. Al massimo 500 caratteri. */
+  descrizione: string | null
+}
+
+/**
+ * Dice a che cosa appartenevano ore che il timer ha misurato senza chiederlo.
+ *
+ * **Non ci sono gli orari, ed è il contrario di `correggi`**: là si mandano i
+ * due istanti e non la task, perché una sessione non si sposta da una task
+ * all'altra; qui si manda la task e non gli istanti, perché attribuire non
+ * tocca il tempo — lo nomina.
+ *
+ * Si può chiamare anche su una sessione ancora in corso, e senza limiti di
+ * tempo su una già chiusa: le ore ci sono già e in nessun consuntivo sono
+ * ancora entrate. Ma **una volta sola**: su una registrazione già attribuita
+ * il server risponde 409 (`GIA_ATTRIBUITA`), e la strada per cambiarla è
+ * annullarla e riscriverla.
+ */
+export function attribuisci(
+  idSessione: number,
+  attribuzione: NuovaAttribuzione,
+): Promise<SituazioneTempo> {
+  return chiedi<SituazioneTempo>(
+    `/api/mio-tempo/sessioni/${idSessione}/attribuisci`,
+    postJson(attribuzione),
+  )
+}
+
 /** Accetta una chiusura d'ufficio così com'è. */
 export function conferma(idSessione: number): Promise<SituazioneTempo> {
   return chiedi<SituazioneTempo>(`/api/mio-tempo/sessioni/${idSessione}/conferma`, {
@@ -382,6 +480,27 @@ export function annulla(idSessione: number): Promise<SituazioneTempo> {
   return chiedi<SituazioneTempo>(`/api/mio-tempo/sessioni/${idSessione}/annulla`, {
     method: 'POST',
   })
+}
+
+/**
+ * Secondi come «00:12:48»: il cronometro del timer, che corre.
+ *
+ * Due formati e non uno, perché rispondono a due domande. `durata` dice
+ * **quanto lavoro è stato fatto** — «3h 20m» si legge di colpo e non pretende
+ * una precisione che su un consuntivo non significa niente. Questo dice
+ * **che il tempo sta passando adesso**, e per dirlo servono i secondi: un
+ * numero che cambia una volta al minuto sembra fermo, e un timer che sembra
+ * fermo è un timer che non si sa se sta andando.
+ *
+ * Le ore ci sono sempre, anche a zero: le cifre non devono ballare da sinistra
+ * mentre scorrono, o il numero si sposta sotto gli occhi a ogni ora.
+ */
+export function cronometro(secondi: number): string {
+  const sicuri = Math.max(0, Math.floor(secondi))
+  const ore = Math.floor(sicuri / 3600)
+  const minuti = Math.floor((sicuri % 3600) / 60)
+  const resto = sicuri % 60
+  return [ore, minuti, resto].map((uno) => String(uno).padStart(2, '0')).join(':')
 }
 
 /** Minuti come «3h 20m», o «20m» se non c'è un'ora intera. */

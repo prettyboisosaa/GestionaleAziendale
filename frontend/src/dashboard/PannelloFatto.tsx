@@ -61,7 +61,7 @@ export default function PannelloFatto({
 }
 
 /**
- * I tre colori della griglia, spiegati in tre parole.
+ * I quattro colori della griglia, spiegati in quattro parole.
  *
  * Nel design system la legenda sta nella testata della scheda del calendario,
  * ed è lì che serve: i blocchi sono tinti per lavoro e per tipo di attività, e
@@ -79,6 +79,14 @@ function Legenda() {
       </span>
       <span className="legenda-voce">
         <Punto tinta="attesa" titolo="Tinta delle ore da confermare" /> Da confermare
+      </span>
+      {/* Il grigio tratteggiato: ore misurate dal timer che non dicono ancora
+          a che cosa appartengono. Sta in legenda perché è l'unica tinta che
+          **chiede qualcosa** a chi la vede, e un blocco spento senza chiave si
+          scambia per una categoria che non interessa. */}
+      <span className="legenda-voce">
+        <Punto tinta="da-attribuire" titolo="Tinta delle ore da attribuire" /> Da
+        attribuire
       </span>
     </span>
   )

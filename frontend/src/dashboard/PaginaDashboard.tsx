@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
 import { miaDashboard } from './api'
 import type { MiaTask, RiepilogoDashboard } from './api'
-import { ETICHETTA_ATTIVITA, avvia, completa, conferma, durata, pausa } from '../tempo/api'
+import {
+  ETICHETTA_ATTIVITA,
+  avviaLibero,
+  completa,
+  conferma,
+  durata,
+} from '../tempo/api'
 import type { SituazioneTempo } from '../tempo/api'
 import { elencoLavori } from '../lavoro/api'
 import type { RigaLavoro } from '../lavoro/api'
@@ -90,6 +97,8 @@ export default function PaginaDashboard({
    * pagina non deve sapere com'è fatto.
    */
   const settimana = useRef<ManicoSettimana>(null)
+  const dove = useLocation()
+  const naviga = useNavigate()
   const [riepilogo, setRiepilogo] = useState<RiepilogoDashboard | null>(null)
   const [errore, setErrore] = useState<string | null>(null)
   const [erroreTask, setErroreTask] = useState<string | null>(null)
@@ -99,6 +108,8 @@ export default function PaginaDashboard({
   const [inAggiornamento, setInAggiornamento] = useState<number | null>(null)
   /** La chiusura d'ufficio che si sta confermando, per id di **sessione**. */
   const [inConferma, setInConferma] = useState<number | null>(null)
+  /** Vero mentre il pulsante della testata sta avviando o fermando il timer. */
+  const [inTimer, setInTimer] = useState(false)
   /**
    * I lavori visibili, per le attività del calendario che citano un lavoro
    * senza averne una task — la manutenzione per il cliente X.
@@ -169,6 +180,51 @@ export default function PaginaDashboard({
       annullato = true
     }
   }, [])
+
+  /**
+   * L'attribuzione chiesta dalla scheda del timer, in barra laterale.
+   *
+   * Quel pulsante sta fuori dalla dashboard e non può raggiungere la griglia,
+   * quindi porta qui e lascia detto su quale registrazione: il viaggio sta
+   * nello `state` della navigazione e non nell'indirizzo, perché non è un
+   * posto a cui tornare — è un gesto appena fatto, e un indirizzo che lo
+   * contiene riaprirebbe il pannello a ogni ricarica della pagina.
+   *
+   * Lo si cancella subito dopo averlo raccolto, per la stessa ragione: tornare
+   * indietro con il browser non deve rifare da solo una cosa che qualcuno ha
+   * chiesto una volta.
+   */
+  useEffect(() => {
+    const chiesta = dove.state as { attribuisci?: number; giorno?: string } | null
+    if (chiesta?.attribuisci === undefined || chiesta.giorno === undefined) {
+      return
+    }
+    settimana.current?.attribuisci(chiesta.attribuisci, chiesta.giorno)
+    void naviga('/dashboard', { replace: true, state: null })
+  }, [dove.state, naviga])
+
+  /**
+   * Avvia il timer, dalla testata. Fermarlo si fa dall'isola.
+   *
+   * Non passa da `agisci`, che tiene l'attesa su un **id di task**: qui una
+   * task non c'è — è esattamente il punto del timer libero — e non ci sarebbe
+   * niente da mettere in attesa.
+   */
+  async function timer() {
+    setInTimer(true)
+    setErrore(null)
+    try {
+      // Niente ricarico del riepilogo: avviare il timer **non tocca nessuna
+      // task** — è tutto il senso dell'attribuzione differita — quindi
+      // rileggerlo sarebbe un giro di rete per riscrivere gli stessi dati.
+      // Il calendario qui sotto si aggiorna da sé, perché dipende da `tempo`.
+      onTempo(await avviaLibero())
+    } catch (motivo) {
+      setErrore(testo(motivo))
+    } finally {
+      setInTimer(false)
+    }
+  }
 
   async function agisci(taskId: number, azione: () => Promise<SituazioneTempo>) {
     setInAggiornamento(taskId)
@@ -241,6 +297,37 @@ export default function PaginaDashboard({
 
         <div className="testata-azioni">
           {tempo !== null && <OreDiOggi tempo={tempo} />}
+
+          {/* Il timer, che stava sulla riga di ogni task e adesso sta qui.
+
+              **Questo pulsante avvia e basta.** Fermare si fa dall'isola, che
+              compare appena il timer parte e resta sopra ogni schermata: due
+              posti per fermare la stessa cosa vorrebbero dire chiedersi ogni
+              volta quale dei due stia dicendo la verità. Mentre l'isola è in
+              pagina questo resta visibile ma spento, e lo dice: «Timer attivo».
+              Sparire sarebbe peggio — la testata cambierebbe forma a ogni
+              avvio, e chi cerca il pulsante dove l'aveva lasciato non lo
+              troverebbe più.
+
+              Accanto al contatore perché è il gesto che lo fa salire: «ho
+              registrato tanto» e «sto registrando adesso» sono la stessa cosa
+              detta in due tempi. «Registra ore» resta a destra, per il tempo
+              che il timer non ha misurato. */}
+          <button
+            type="button"
+            className="azione-timer"
+            disabled={inTimer || tempo === null || tempo.inCorso !== null}
+            onClick={() => void timer()}
+            title={
+              tempo?.inCorso != null
+                ? 'Il timer sta già andando: si ferma dall’isola qui sopra'
+                : 'Avvia il timer: dirai dopo a che cosa appartengono queste ore'
+            }
+          >
+            <span className="azione-timer-freccia" aria-hidden="true" />
+            {tempo?.inCorso != null ? 'Timer attivo' : 'Avvia timer'}
+          </button>
+
           <button
             type="button"
             className="azione-piena"
@@ -298,6 +385,53 @@ export default function PaginaDashboard({
         </div>
       )}
 
+      {/* Le registrazioni del timer rimaste senza appartenenza.
+
+          Sta accanto alle chiusure d'ufficio e per lo stesso motivo: non ci
+          sono notifiche in questo gestionale, quindi ciò che una notifica
+          annuncerebbe si mette in evidenza dove la gente passa comunque.
+
+          **Senza questo avviso, mezz'ora dimenticata non sarebbe più
+          raggiungibile**: il calendario qui sotto mostra una settimana, e
+          un'attribuzione si può fare sempre proprio perché quelle ore non sono
+          ancora entrate in nessun consuntivo. Premendo «Attribuisci» la
+          griglia si sposta sulla settimana giusta e apre il pannello. */}
+      {tempo !== null && tempo.daAttribuire.length > 0 && (
+        <div className="avviso">
+          <p>
+            {tempo.daAttribuire.length === 1
+              ? 'Hai delle ore registrate col timer che non dicono ancora a che cosa appartengono. Dillo adesso, finché te lo ricordi.'
+              : `${tempo.daAttribuire.length} registrazioni del timer non dicono ancora a che cosa appartengono. Dillo adesso, finché te lo ricordi.`}
+          </p>
+          <ul className="elenco-conferme">
+            {tempo.daAttribuire.map((sessione) => (
+              <li key={sessione.id}>
+                <span className="codice-permesso">
+                  {breve(sessione.avviataIl.slice(0, 10))}
+                </span>
+                <span className="nota">
+                  {sessione.avviataIl.slice(11, 16)}
+                  {sessione.chiusaIl !== null && `–${sessione.chiusaIl.slice(11, 16)}`} ·{' '}
+                  {durata(sessione.minuti)}
+                </span>
+                <button
+                  type="button"
+                  className="minuscolo"
+                  onClick={() =>
+                    settimana.current?.attribuisci(
+                      sessione.id,
+                      sessione.avviataIl.slice(0, 10),
+                    )
+                  }
+                >
+                  Attribuisci
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Le due zone. Sotto i 1200px la destra scende sotto il calendario: due
           colonne da mezza larghezza non reggono né una griglia di sette
           giorni né una riga di task.
@@ -345,10 +479,6 @@ export default function PaginaDashboard({
             onMostraCompletate={setMostraCompletate}
             puoAggiornare={puoAggiornare}
             inAggiornamento={inAggiornamento}
-            onAvvia={(task: MiaTask) =>
-              void agisci(task.taskId, () => avvia(task.lavoroId, task.taskId))
-            }
-            onPausa={(task: MiaTask) => void agisci(task.taskId, pausa)}
             onCompleta={(task: MiaTask) =>
               void agisci(task.taskId, () => completa(task.lavoroId, task.taskId))
             }

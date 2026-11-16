@@ -18,16 +18,17 @@ public interface SessioneTaskRepository extends JpaRepository<SessioneTask, Long
      * un giorno ne trovasse due, il vincolo sarebbe stato tolto e la cosa
      * giusta è accorgersene qui.
      *
-     * <p>Il join sulla task resta <strong>interno</strong> mentre le altre
-     * query di questa interfaccia sono passate a {@code LEFT JOIN} per le
-     * sessioni senza task: una sessione <em>aperta</em> ha sempre una task,
-     * perché la apre solo il timer e il timer parte da una task. Le attività
-     * senza task nascono già chiuse, scritte a mano. Se un giorno qualcosa
-     * aprisse una sessione senza task, questa query la salterebbe — ed è
-     * meglio che se ne accorga qui, dove la regola è scritta, che non si veda
-     * affatto.
+     * <p>⚠️ I join sono <strong>esterni</strong>, e devono restarlo. Qui c'era
+     * un join interno, con scritto accanto che una sessione aperta ha sempre
+     * una task perché la apre solo il timer e il timer parte da una task: dal
+     * timer libero non è più vero. Una sessione aperta senza task esiste, e
+     * con un join interno questa query non la troverebbe — il timer
+     * risulterebbe fermo mentre sta scorrendo, la testata non mostrerebbe
+     * niente da fermare, e il tetto delle ore non la chiuderebbe mai perché
+     * {@code chiudiSeOltreIlTetto} parte proprio da qui.
      */
-    @Query("SELECT s FROM SessioneTask s JOIN FETCH s.task t JOIN FETCH t.lavoro "
+    @Query("SELECT s FROM SessioneTask s LEFT JOIN FETCH s.task t LEFT JOIN FETCH t.lavoro "
+         + "LEFT JOIN FETCH s.lavoro "
          + "WHERE s.utente.id = :utenteId AND s.chiusaIl IS NULL AND s.annullataIl IS NULL")
     Optional<SessioneTask> trovaInCorso(@Param("utenteId") Long utenteId);
 
@@ -107,6 +108,31 @@ public interface SessioneTaskRepository extends JpaRepository<SessioneTask, Long
          + "WHERE s.utente.id = :utenteId AND s.annullataIl IS NULL "
          + "AND s.confermata = FALSE ORDER BY s.avviataIl")
     List<SessioneTask> trovaDaConfermare(@Param("utenteId") Long utenteId);
+
+    /**
+     * Le registrazioni di questa persona rimaste senza appartenenza.
+     *
+     * <p>Non ha una finestra temporale, al contrario di tutto il resto del
+     * tempo: un'attribuzione si può fare sempre, finché manca. Quelle ore sono
+     * già scritte e già contate nel totale della persona — impedire di
+     * classificarle dopo la settimana le lascerebbe senza nome per sempre, che
+     * è il solo esito peggiore di una classificazione tardiva.
+     *
+     * <p>È anche il solo modo di <strong>raggiungere</strong> una
+     * registrazione vuota più vecchia della settimana che il calendario
+     * mostra: senza questo elenco, chi se ne dimentica per otto giorni non ha
+     * più nessuna schermata da cui trovarla.
+     *
+     * <p>Dalla più recente, come {@code trovaDelPeriodo} e al contrario di
+     * {@code trovaDaConfermare}: non è una coda da smaltire in ordine ma un
+     * elenco in cui ci si riconosce, e di ieri ci si ricorda meglio.
+     */
+    @Query("SELECT s FROM SessioneTask s LEFT JOIN FETCH s.task t LEFT JOIN FETCH t.lavoro "
+         + "LEFT JOIN FETCH s.lavoro "
+         + "WHERE s.utente.id = :utenteId AND s.annullataIl IS NULL "
+         + "AND s.tipoAttivita = com.anitia.backend.tempo.TipoAttivita.DA_ATTRIBUIRE "
+         + "ORDER BY s.avviataIl DESC")
+    List<SessioneTask> trovaDaAttribuire(@Param("utenteId") Long utenteId);
 
     /**
      * Quante chiusure d'ufficio sono in attesa, per persona.

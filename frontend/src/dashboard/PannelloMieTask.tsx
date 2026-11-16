@@ -64,8 +64,6 @@ export default function PannelloMieTask({
   onMostraCompletate,
   puoAggiornare,
   inAggiornamento,
-  onAvvia,
-  onPausa,
   onCompleta,
 }: {
   task: MiaTask[]
@@ -81,8 +79,6 @@ export default function PannelloMieTask({
   puoAggiornare: boolean
   /** L'id della task su cui una scrittura è in corso, per spegnerne i pulsanti. */
   inAggiornamento: number | null
-  onAvvia: (task: MiaTask) => void
-  onPausa: (task: MiaTask) => void
   onCompleta: (task: MiaTask) => void
 }) {
   const ordinate = [...task].sort(confronta)
@@ -191,47 +187,29 @@ export default function PannelloMieTask({
 
             <div className="riga-task-coda">
 
-              {/* Due simboli al posto di due parole.
-                  «Avvia», «Pausa» e «Completa» erano tre etichette di testo su
-                  ogni riga di un elenco di otto: moltiplicate per otto
-                  diventavano ventiquattro parole da saltare per leggere i
-                  titoli, che sono la ragione per cui l'elenco esiste. Il
-                  triangolo del player e la casella da spuntare dicono la
-                  stessa cosa in due simboli che si riconoscono senza
-                  leggerli — e sono i due gesti che si fanno cento volte al
-                  giorno, quindi è quello che serve.
+              {/* Un simbolo al posto di una parola.
+                  «Completa» era un'etichetta di testo su ogni riga di un
+                  elenco di otto: moltiplicata per otto diventava un muro di
+                  parole da saltare per leggere i titoli, che sono la ragione
+                  per cui l'elenco esiste. La casella da spuntare dice la
+                  stessa cosa in un simbolo che si riconosce senza leggerlo.
 
                   Il nome resta, in `aria-label` e in `title`: è quello che
                   legge chi usa un assistente vocale, e quello che compare a
                   chi si ferma col mouse. Un'icona senza nome è un indovinello
-                  per tutti e un muro per qualcuno. */}
+                  per tutti e un muro per qualcuno.
+
+                  **Il triangolo del player non c'è più.** Il timer non parte
+                  più da una task ma dalla testata della pagina, e a che cosa
+                  appartengono quelle ore si dice dopo. Tenere anche un avvio
+                  per task vorrebbe dire due gesti per la stessa cosa, con la
+                  differenza che uno dei due pretende di decidere prima di
+                  cominciare — che è proprio ciò che si è tolto di mezzo. La
+                  spunta resta perché completare una task non è
+                  un'operazione del tempo: è il suo stato. */}
               {puoAggiornare && apertaTask(una.stato) && (
                 <span className="riga-task-azioni">
-                  {una.inCorso ? (
-                    <button
-                      type="button"
-                      className="comando comando-player comando-in-corso"
-                      disabled={inAggiornamento === una.taskId}
-                      onClick={() => onPausa(una)}
-                      aria-label={`Metti in pausa ${una.titolo}`}
-                      title="Pausa"
-                    >
-                      <Icona nome="pausa" />
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="comando comando-player"
-                      disabled={inAggiornamento === una.taskId}
-                      onClick={() => onAvvia(una)}
-                      aria-label={`Avvia il timer su ${una.titolo}`}
-                      title="Avvia"
-                    >
-                      <Icona nome="avvia" />
-                    </button>
-                  )}
-
-                  {/* La casella da spuntare e non un secondo pulsante tondo:
+                  {/* La casella da spuntare e non un pulsante tondo:
                       completare una task è il gesto della lista di cose da
                       fare, e la casella è il modo in cui quel gesto si
                       scrive. Non è un `input` vero perché il server può

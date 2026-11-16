@@ -10,14 +10,6 @@
  * disegna.
  */
 
-/** La data di oggi in formato ISO, nel fuso di chi guarda. */
-export function oggiIso(): string {
-  const adesso = new Date()
-  const mese = String(adesso.getMonth() + 1).padStart(2, '0')
-  const giorno = String(adesso.getDate()).padStart(2, '0')
-  return `${adesso.getFullYear()}-${mese}-${giorno}`
-}
-
 /**
  * Il giorno dopo, in ISO. Serve a tradurre la fine *inclusiva* dell'API nella
  * fine *esclusiva* che FullCalendar vuole per gli eventi a giornata intera.

@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { NavLink } from 'react-router'
 import Icona from './Icona'
-import SchedaTimer from './SchedaTimer'
 import { vociDi } from './voci'
 import type { UtenteCorrente } from '../autenticazione/api'
-import type { SituazioneTempo } from '../tempo/api'
 
 /**
  * Quanto si aspetta prima di aprire la barra al passaggio del mouse.
@@ -37,17 +35,12 @@ const RITARDO_APERTURA = 180
  */
 export default function Sidebar({
   utente,
-  tempo,
-  onTempo,
   onEsci,
   mobile,
   aperta,
   onChiudi,
 }: {
   utente: UtenteCorrente
-  /** Null finché non è stato caricato: la scheda del timer non compare. */
-  tempo: SituazioneTempo | null
-  onTempo: (situazione: SituazioneTempo) => void
   /** Esce dalla sessione: il comando sta in fondo alla barra, accanto al nome. */
   onEsci: () => void
   /** Vero sotto la soglia: niente hover, la barra è un menù. */
@@ -164,11 +157,11 @@ export default function Sidebar({
           ))}
         </ul>
 
-        {/* Dopo le voci e spinta in fondo dal `margin-top: auto` del foglio:
-            non è una voce di navigazione e non deve stare nel loro elenco. */}
-        {tempo?.inCorso != null && (
-          <SchedaTimer inCorso={tempo.inCorso} onTempo={onTempo} />
-        )}
+        {/* Qui stava la scheda del timer. Adesso il timer è l'isola, che sta
+            centrata in alto e sopra ogni schermata: due cronometri accesi
+            insieme — uno con «Ferma» e uno con «Ferma e registra» — farebbero
+            chiedere ogni volta quale dei due stia dicendo la verità, che è lo
+            stesso motivo per cui «Avvia» è sparito dalle righe delle task. */}
 
         {/* Il proprio spazio, in fondo alla barra.
             Prima era l'email in testata, in alto a destra, in mezzo alle cose

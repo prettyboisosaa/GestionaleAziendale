@@ -8,6 +8,7 @@ import {
   RICHIEDE_LAVORO,
   RICHIEDE_TASK,
   annulla,
+  attribuisci,
   coloreAttivita,
   correggi,
   durata,
@@ -60,6 +61,7 @@ export type LavoroScrivibile = {
  */
 export type Apertura =
   | { tipo: 'correggi'; sessione: RigaSessione }
+  | { tipo: 'attribuisci'; sessione: RigaSessione }
   | { tipo: 'scrivi'; giorno: string; inizio: string; fine: string }
 
 /**
@@ -78,6 +80,18 @@ export type Apertura =
  * una riunione interna non chiede né l'una né l'altro. È la cosa che prima non
  * si poteva dire, e che faceva appendere le ore di una riunione a una task che
  * non la riguardava.
+ *
+ * **Attribuire è il terzo modo di aprirlo**, e non è una correzione. Il timer
+ * parte dalla testata senza chiedere su che cosa, quindi nel calendario nasce
+ * una registrazione vuota: qui le si dà un nome, scegliendo una task oppure il
+ * tipo di attività che la descrive. Gli orari non si toccano — l'attribuzione
+ * non sposta il tempo — e si può fare anche mentre il timer sta ancora
+ * scorrendo, perché appena premuto avvia si sa già a che cosa si sta
+ * lavorando.
+ *
+ * È il solo caso in cui **la task si può scrivere su una registrazione che
+ * esiste già**, e non contraddice la regola qui sotto: quelle ore non erano il
+ * tempo passato su un'altra task, non erano il tempo passato su nessuna.
  *
  * **Correggendo, la task non si cambia** — ma tipo, lavoro e descrizione sì.
  * `PUT /api/mio-tempo/sessioni/{id}` non accetta una task, di proposito: una
@@ -102,7 +116,16 @@ export default function PannelloSessione({
   onChiudi: () => void
   onFatto: (situazione: SituazioneTempo) => void
 }) {
-  const sessione = apertura.tipo === 'correggi' ? apertura.sessione : null
+  const sessione = apertura.tipo === 'scrivi' ? null : apertura.sessione
+
+  /**
+   * Vero quando si sta dando un nome a ore che non ne hanno uno.
+   *
+   * Tiene insieme le tre differenze rispetto a una correzione: la task si può
+   * scegliere, gli orari non si toccano, e si lavora anche su una sessione che
+   * sta ancora scorrendo.
+   */
+  const attribuendo = apertura.tipo === 'attribuisci'
 
   /**
    * Vero se la sessione che si corregge è agganciata a una task.
@@ -115,20 +138,23 @@ export default function PannelloSessione({
    */
   const conTask = sessione !== null && sessione.taskId !== null
 
+  // Attribuendo questi tre non si mandano, ma si tengono lo stesso: la riga
+  // che dice «dalle 9:30 alle 11» li legge da qui come li legge il modulo, e
+  // due strade per lo stesso dato ne farebbero divergere una.
   const [giorno, setGiorno] = useState(() =>
-    apertura.tipo === 'correggi'
-      ? apertura.sessione.avviataIl.slice(0, 10)
-      : apertura.giorno,
+    apertura.tipo === 'scrivi'
+      ? apertura.giorno
+      : apertura.sessione.avviataIl.slice(0, 10),
   )
   const [inizio, setInizio] = useState(() =>
-    apertura.tipo === 'correggi'
-      ? apertura.sessione.avviataIl.slice(11, 16)
-      : apertura.inizio,
+    apertura.tipo === 'scrivi'
+      ? apertura.inizio
+      : apertura.sessione.avviataIl.slice(11, 16),
   )
   const [fine, setFine] = useState(() =>
-    apertura.tipo === 'correggi'
-      ? (apertura.sessione.chiusaIl?.slice(11, 16) ?? '')
-      : apertura.fine,
+    apertura.tipo === 'scrivi'
+      ? apertura.fine
+      : (apertura.sessione.chiusaIl?.slice(11, 16) ?? ''),
   )
   /**
    * Che attività è. Correggendo parte da quello che la sessione dice;
@@ -141,8 +167,11 @@ export default function PannelloSessione({
    * stesso pannello — mentre sbagliare la task scriverebbe ore sul lavoro di
    * qualcun altro, e per quella il valore iniziale resta vuoto.
    */
-  const [tipo, setTipo] = useState<TipoAttivita>(
-    () => sessione?.tipoAttivita ?? ATTIVITA_INIZIALE,
+  const [tipo, setTipo] = useState<TipoAttivita>(() =>
+    // Attribuendo si parte dal caso quotidiano e non da quello che la sessione
+    // dice di sé: quello che dice è «da attribuire», cioè il non-valore che si
+    // è venuti qui a togliere.
+    sessione === null || attribuendo ? ATTIVITA_INIZIALE : sessione.tipoAttivita,
   )
 
   /**
@@ -187,8 +216,13 @@ export default function PannelloSessione({
   const vuoleTask = RICHIEDE_TASK.includes(tipo)
   const vuoleLavoro = RICHIEDE_LAVORO.includes(tipo)
 
-  /** La task si scrive solo in creazione: correggendo non si cambia. */
-  const scegliLaTask = sessione === null && vuoleTask
+  /**
+   * La task si scrive scrivendo e attribuendo: correggendo non si cambia.
+   *
+   * I due casi hanno in comune la cosa che conta — non c'è ancora una task da
+   * spostare — e il divieto riguarda solo il terzo.
+   */
+  const scegliLaTask = (sessione === null || attribuendo) && vuoleTask
   /**
    * Il lavoro si cita quando la task non c'è — né scelta né agganciata. Con
    * una task il lavoro è il suo, e una seconda tendina direbbe che si può
@@ -202,8 +236,19 @@ export default function PannelloSessione({
    * rifiuterebbe con un 400.
    */
   const tipiOfferti = ATTIVITA.filter(
-    (uno) => !(sessione !== null && !conTask && RICHIEDE_TASK.includes(uno)),
+    (uno) =>
+      !(sessione !== null && !attribuendo && !conTask && RICHIEDE_TASK.includes(uno)),
   )
+
+  /**
+   * Se gli orari si possono toccare.
+   *
+   * Non si toccano in due casi opposti: su una sessione che sta scorrendo, la
+   * cui fine non è ancora accaduta, e attribuendo, dove il tempo è già stato
+   * misurato e quello che manca è soltanto il suo nome. Il server, attribuendo,
+   * quegli istanti non li guarda nemmeno.
+   */
+  const orariModificabili = !scorre && !attribuendo
 
   async function agisci(azione: () => Promise<SituazioneTempo>) {
     setInAttesa(true)
@@ -227,6 +272,35 @@ export default function PannelloSessione({
   function salva(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault()
 
+    const lavoroScelto = sceltaLavoro === '' ? null : Number(sceltaLavoro)
+
+    // Attribuendo si esce di qui, prima dei controlli sugli orari: quelli non
+    // si mandano, e non c'è niente da controllare. L'ordine degli altri resta
+    // quello di prima — si rifiuta per la ragione più vicina a quello che chi
+    // compila ha sbagliato, e un ramo nuovo non deve riordinarli.
+    if (attribuendo && sessione !== null) {
+      if (vuoleLavoro && scegliIlLavoro && lavoroScelto === null) {
+        setErrore(`«${ETICHETTA_ATTIVITA[tipo]}» vuole il lavoro a cui si riferisce.`)
+        return
+      }
+      const destinazione = scegliLaTask
+        ? task.find((una) => String(una.taskId) === scelta)
+        : undefined
+      if (scegliLaTask && destinazione === undefined) {
+        setErrore('Scegli la task su cui hai lavorato.')
+        return
+      }
+      void agisci(() =>
+        attribuisci(sessione.id, {
+          tipoAttivita: tipo,
+          taskId: destinazione?.taskId ?? null,
+          lavoroId: destinazione === undefined ? lavoroScelto : null,
+          descrizione: testoScritto(),
+        }),
+      )
+      return
+    }
+
     // Questi due controlli sono anche sul server, e stanno anche qui perché
     // sono cose che si vedono guardando i campi: farli dire al server
     // costerebbe un giro di rete per sapere quello che si sa già.
@@ -243,7 +317,7 @@ export default function PannelloSessione({
     const da = `${giorno}T${inizio}:00`
     const a = `${giorno}T${fine}:00`
 
-    const lavoroCitato = sceltaLavoro === '' ? null : Number(sceltaLavoro)
+    const lavoroCitato = lavoroScelto
     if (vuoleLavoro && scegliIlLavoro && lavoroCitato === null) {
       setErrore(`«${ETICHETTA_ATTIVITA[tipo]}» vuole il lavoro a cui si riferisce.`)
       return
@@ -302,7 +376,7 @@ export default function PannelloSessione({
       // potrebbe essere già arrivata al server.
       chiudibileDaFuori={!inAttesa}
       className="finestra-modulo"
-      etichetta={titolo(sessione)}
+      etichetta={titolo(sessione, attribuendo)}
     >
       <>
       <form className="modulo-finestra" onSubmit={salva}>
@@ -314,11 +388,13 @@ export default function PannelloSessione({
         <p className="finestra-occhiello">
           {sessione === null
             ? 'Calendario · nuova registrazione'
-            : 'Calendario · evento salvato'}
+            : attribuendo
+              ? 'Calendario · ore da attribuire'
+              : 'Calendario · evento salvato'}
         </p>
 
         <div className="finestra-testata">
-          <h2>{titolo(sessione)}</h2>
+          <h2>{titolo(sessione, attribuendo)}</h2>
 
           {/* Il pulsante tondo in alto a destra. Non sostituisce «Annulla» in
               fondo: chiudere e desistere sono lo stesso esito, ma chi ha
@@ -329,10 +405,22 @@ export default function PannelloSessione({
           </BottoneChiudi>
         </div>
 
-        {sessione !== null && (
+        {sessione !== null && !attribuendo && (
           <p className="finestra-sottotitolo">
             {sessione.codiceLavoro ?? ETICHETTA_ATTIVITA[sessione.tipoAttivita]}
             {!scorre && ` · ${durata(sessione.minuti)}`}
+          </p>
+        )}
+
+        {/* Attribuendo, il sottotitolo dice **quante ore sono in gioco**: è
+            l'unico dato che la registrazione ha già, ed è quello che aiuta a
+            ricordarsi che cosa si stava facendo. Il codice del lavoro non c'è
+            perché è proprio quello che manca. */}
+        {attribuendo && sessione !== null && (
+          <p className="finestra-sottotitolo">
+            {scorre
+              ? 'Il timer sta ancora scorrendo'
+              : `${durata(sessione.minuti)} · ${sessione.avviataIl.slice(11, 16)}–${sessione.chiusaIl?.slice(11, 16) ?? ''}`}
           </p>
         )}
 
@@ -414,7 +502,7 @@ export default function PannelloSessione({
           </div>
         )}
 
-        {scegliIlLavoro && !scorre && (
+        {scegliIlLavoro && (!scorre || attribuendo) && (
           <div className="campo">
             <label htmlFor="attivita-sessione">Attività</label>
             <select
@@ -459,7 +547,7 @@ export default function PannelloSessione({
             · **la descrizione**, che non può stare in dieci pastiglie senza
               farne dieci paragrafi: compare sotto, e riguarda quella scelta.
               Si legge nel momento in cui serve, cioè dopo aver scelto. */}
-        <fieldset className="campo gruppo-pastiglie" disabled={scorre}>
+        <fieldset className="campo gruppo-pastiglie" disabled={scorre && !attribuendo}>
           <legend>Tipo di attività</legend>
 
           <div className="pastiglie-tipo">
@@ -493,12 +581,20 @@ export default function PannelloSessione({
           <p className="nota">{DESCRIZIONE_ATTIVITA[tipo]}</p>
         </fieldset>
 
-        {scorre ? (
+        {/* Gli orari, dove si possono toccare. Attribuendo non si toccano, e
+            al loro posto c'è una riga che dice perché: il tempo è già stato
+            misurato, qui si sta solo dicendo di chi è. */}
+        {!orariModificabili && (
           <p className="sommario">
-            La stai lavorando adesso. Mettila in pausa dalla lista delle task
-            per poterne correggere gli orari.
+            {attribuendo
+              ? scorre
+                ? 'Il timer sta scorrendo: queste ore continuano a crescere mentre le attribuisci. Gli orari li ha misurati il timer e non si toccano da qui.'
+                : 'Gli orari li ha misurati il timer e non si toccano da qui: attribuire dice a che cosa appartengono quelle ore, non quando sono state. Per spostarle, salva e poi modifica la registrazione.'
+              : 'La stai lavorando adesso. Fermala dalla testata per poterne correggere gli orari.'}
           </p>
-        ) : (
+        )}
+
+        {orariModificabili && (
           <>
             {/* Giorno, dalle e alle su una riga sola, come nella tavola: sono
                 tre pezzi della stessa frase — «il 12 novembre dalle 9:30 alle
@@ -567,6 +663,26 @@ export default function PannelloSessione({
           </>
         )}
 
+        {/* La descrizione c'è anche attribuendo, dove gli orari non ci sono:
+            è il momento in cui ci si ricorda che cos'erano quelle ore, e
+            toglierla proprio lì vorrebbe dire perdere la sola riga di testo
+            che quella registrazione potrà mai avere. */}
+        {attribuendo && (
+          <div className="campo">
+            <label htmlFor="descrizione-attribuzione">
+              Descrizione <span className="etichetta-tenue">(facoltativa)</span>
+            </label>
+            <textarea
+              id="descrizione-attribuzione"
+              value={descrizione}
+              onChange={(evento) => setDescrizione(evento.target.value)}
+              maxLength={500}
+              rows={3}
+              placeholder="Dettagli utili per chi legge il consuntivo"
+            />
+          </div>
+        )}
+
         {errore !== null && (
           <p className="errore" role="alert">
             {errore}
@@ -592,9 +708,15 @@ export default function PannelloSessione({
 
           <BottoneDesisti disabilitato={inAttesa} />
 
-          {!scorre && (
+          {(!scorre || attribuendo) && (
             <button type="submit" className="accento" disabled={inAttesa}>
-              {inAttesa ? 'Salvo…' : sessione === null ? 'Registra' : 'Salva modifiche'}
+              {inAttesa
+                ? 'Salvo…'
+                : attribuendo
+                  ? 'Attribuisci'
+                  : sessione === null
+                    ? 'Registra'
+                    : 'Salva modifiche'}
             </button>
           )}
         </div>
@@ -643,10 +765,17 @@ export default function PannelloSessione({
  * della task, o — dove una task non c'è — l'etichetta dell'attività: è
  * l'unica cosa che nomini quella riga, e lasciare la domanda farebbe sembrare
  * di stare scrivendo una registrazione nuova.
+ *
+ * Attribuendo torna a essere una domanda, e al passato: quelle ore ci sono
+ * già, e quello che manca è sapere di chi erano. «Da attribuire» come titolo
+ * direbbe a chi legge una cosa che ha appena cliccato.
  */
-function titolo(sessione: RigaSessione | null): string {
+function titolo(sessione: RigaSessione | null, attribuendo: boolean): string {
   if (sessione === null) {
     return 'Che cosa hai fatto'
+  }
+  if (attribuendo) {
+    return 'A che cosa erano queste ore'
   }
   return sessione.task ?? ETICHETTA_ATTIVITA[sessione.tipoAttivita]
 }

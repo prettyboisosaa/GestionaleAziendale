@@ -71,7 +71,37 @@ public enum TipoAttivita {
      * non sta in nessuna categoria sceglie la più vicina, e quella categoria
      * smette di significare qualcosa. Qui la descrizione libera dice il resto.
      */
-    ALTRO;
+    ALTRO,
+
+    /**
+     * Ore misurate dal timer che nessuno ha ancora classificato.
+     *
+     * <p><strong>Non è una categoria di lavoro: è l'assenza di una
+     * categoria.</strong> Nasce con il timer libero, che parte dalla testata
+     * della dashboard senza chiedere su che cosa si sta lavorando. Prima
+     * bisognava sceglierlo in anticipo, e per tutto ciò che una task non è il
+     * timer non partiva affatto: quelle ore si scrivevano a mano la sera, o si
+     * perdevano.
+     *
+     * <p>Non si riusa {@link #ALTRO}, che pure sembrerebbe pronto. «Altro» è
+     * una scelta che una persona ha fatto: ha guardato l'elenco e nessuna voce
+     * andava bene. Questo è il posto vuoto lasciato da chi non ha ancora
+     * scelto. Tenerli separati è ciò che permette di chiedere a qualcuno di
+     * sistemare le seconde senza disturbarlo per le prime.
+     *
+     * <p><strong>Non si sceglie da nessuna tendina</strong>, e l'interfaccia
+     * infatti non lo offre: lo scrive solo {@link SessioneTask#avviaLibera},
+     * e lo toglie solo {@code ServizioTempo.attribuisci}. Né la correzione né
+     * la registrazione a mano lo accettano in entrata: svuotare a mano
+     * un'attribuzione non è correggerla, e la strada per disfare una
+     * registrazione sbagliata resta annullarla.
+     *
+     * <p>Queste ore contano nel totale della persona e non nel consuntivo di
+     * nessun lavoro, come ogni sessione senza task: lo spiega
+     * {@link SessioneTask#attivita}. Attribuirle a una task le fa entrare in
+     * quel consuntivo da sé, perché i totali non si salvano mai.
+     */
+    DA_ATTRIBUIRE;
 
     /** Il nome con cui si mostra, in italiano. */
     public String etichetta() {
@@ -86,6 +116,7 @@ public enum TipoAttivita {
             case AMMINISTRAZIONE -> "Amministrazione";
             case TRASFERTA -> "Trasferta";
             case ALTRO -> "Altro";
+            case DA_ATTRIBUIRE -> "Da attribuire";
         };
     }
 
@@ -110,5 +141,18 @@ public enum TipoAttivita {
      */
     public boolean richiedeLavoro() {
         return this == MANUTENZIONE_CLIENTE;
+    }
+
+    /**
+     * Vero se queste ore aspettano ancora di sapere a che cosa appartengono.
+     *
+     * <p>Sta accanto agli altri due predicati e per la stessa ragione: la
+     * regola la legge anche l'interfaccia, che su una registrazione così
+     * mostra «Attribuisci» invece di «Modifica». Un confronto con la costante
+     * sparso per il servizio, per i DTO e per la griglia direbbe la stessa
+     * cosa in cinque posti, e il quinto prima o poi resterebbe indietro.
+     */
+    public boolean daAttribuire() {
+        return this == DA_ATTRIBUIRE;
     }
 }

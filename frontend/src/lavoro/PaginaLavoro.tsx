@@ -16,7 +16,7 @@ import {
   TINTA_URGENZA,
 } from '../task/api'
 import type { Assegnatario, RigaTask, StatoTask, UrgenzaTask } from '../task/api'
-import { avvia as avviaTempo, completa as completaTempo, pausa as pausaTempo } from '../tempo/api'
+import { completa as completaTempo } from '../tempo/api'
 import type { SituazioneTempo } from '../tempo/api'
 import {
   allocaOre,
@@ -183,11 +183,16 @@ function ore(valore: number | null): string {
 
 export default function PaginaLavoro({
   utente,
-  tempo,
   onTempo,
 }: {
   utente: UtenteCorrente
-  tempo: SituazioneTempo | null
+  /**
+   * La situazione del tempo non arriva più: questa pagina non ha più pulsanti
+   * che dipendano da quale sessione stia scorrendo — il timer vive in testata
+   * alla dashboard. Resta `onTempo`, perché completare una task chiude
+   * l'eventuale sessione aperta su di essa, e la barra laterale deve
+   * accorgersene senza rileggere niente.
+   */
   onTempo: (situazione: SituazioneTempo) => void
 }) {
   const parametri = useParams()
@@ -1106,39 +1111,30 @@ export default function PaginaLavoro({
                         </button>
                       )}
 
-                      {/* Il timer, per chi ci lavora: la tendina dice a che
-                          punto è la task, questi pulsanti se ci sto lavorando
-                          adesso. */}
+                      {/* Chiudere la task, per chi ci lavora.
+
+                          «Avvia» e «Pausa» non ci sono più: il timer non parte
+                          da una task ma dalla testata della dashboard, e a che
+                          cosa appartengono quelle ore si dice dopo. Tenerli
+                          qui vorrebbe dire due modi di fare la stessa cosa,
+                          con la differenza che questo pretende di decidere
+                          prima di cominciare — che è proprio ciò che si è
+                          tolto di mezzo.
+
+                          «Completa» resta perché non è un'operazione del
+                          tempo: è lo stato della task, e chiuderla restituisce
+                          al lavoro le ore allocate e non consumate. Chiude
+                          anche l'eventuale sessione aperta su questa task, se
+                          ce n'è una. */}
                       {mia && (
-                        <>
-                          {tempo?.inCorso?.taskId === singola.id ? (
-                            <button
-                              type="button"
-                              className="minuscolo"
-                              disabled={inCorso}
-                              onClick={() => void agisciTempo(pausaTempo)}
-                            >
-                              Pausa
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              className="minuscolo"
-                              disabled={inCorso}
-                              onClick={() => void agisciTempo(() => avviaTempo(id, singola.id))}
-                            >
-                              Avvia
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="minuscolo"
-                            disabled={inCorso}
-                            onClick={() => void agisciTempo(() => completaTempo(id, singola.id))}
-                          >
-                            Completa
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          className="minuscolo"
+                          disabled={inCorso}
+                          onClick={() => void agisciTempo(() => completaTempo(id, singola.id))}
+                        >
+                          Completa
+                        </button>
                       )}
                     </div>
                   )}

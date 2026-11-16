@@ -96,7 +96,7 @@ class TempoControllerTest {
     }
 
     private static SituazioneTempo vuota() {
-        return new SituazioneTempo(null, 0, List.of());
+        return new SituazioneTempo(null, 0, List.of(), List.of());
     }
 
     /**
@@ -237,8 +237,9 @@ class TempoControllerTest {
     void avviareRestituisceLaSituazioneConLaTaskInCorso() throws Exception {
         given(servizio.avvia(any(), eq(1L), eq(2L))).willReturn(new SituazioneTempo(
                 new SessioneInCorso(7L, 2L, "Revisione contratto", 1L, "LAV-001",
+                        TipoAttivita.LAVORO_TASK,
                         LocalDateTime.of(2026, 11, 9, 9, 0), 0),
-                0, List.of()));
+                0, List.of(), List.of()));
 
         mockMvc.perform(post(AVVIA).session(sessioneCon("TASK_AGGIORNA_STATO")))
                 .andExpect(status().isOk())

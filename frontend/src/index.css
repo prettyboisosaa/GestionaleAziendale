@@ -214,6 +214,14 @@
   --attivita-amministrazione: #a9b2b8;
   --attivita-trasferta: #ff6b4a;
   --attivita-altro: #2c343c;
+  /* Il grigio delle ore che non dicono ancora a che cosa appartengono.
+
+     Non e' il decimo colore della serie: e' l'unico fuori dalla tavola 01, ed
+     e' un grigio neutro di proposito. Le altre nove dicono *che cosa* erano
+     quelle ore, questa dice che **non si sa ancora** — darle una tinta sua la
+     metterebbe in fila con le categorie vere, e un blocco grigio in mezzo a
+     nove colorati si vede mancare. */
+  --attivita-da-attribuire: #6b7780;
 
   /* L'inchiostro scomposto, per tingere le ombre. */
   --inchiostro-rgb: 6 46 45;

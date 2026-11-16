@@ -35,6 +35,7 @@ export default function AnteprimaEvento({
   piede,
   onModifica,
   onElimina,
+  etichettaModifica = 'Modifica',
   etichettaElimina = 'Elimina',
   onChiudi,
 }: {
@@ -50,6 +51,15 @@ export default function AnteprimaEvento({
   /** Quello che va in fondo: le persone, un totale, una nota. */
   piede?: ReactNode
   onModifica?: () => void
+  /**
+   * Che cosa fa il pulsante della matita, per chi non vede l'icona.
+   *
+   * Si cambia perché non sempre si modifica: su una registrazione del timer
+   * ancora senza appartenenza quel pulsante **attribuisce**, e un lettore di
+   * schermo che annuncia «Modifica» manderebbe a cercare dei campi da
+   * cambiare che lì non ci sono.
+   */
+  etichettaModifica?: string
   onElimina?: () => void
   etichettaElimina?: string
   onChiudi: () => void
@@ -158,7 +168,7 @@ export default function AnteprimaEvento({
 
         <div className="anteprima-azioni">
           {onModifica !== undefined && (
-            <button type="button" aria-label="Modifica" onClick={onModifica}>
+            <button type="button" aria-label={etichettaModifica} onClick={onModifica}>
               <Icona nome="matita" />
             </button>
           )}

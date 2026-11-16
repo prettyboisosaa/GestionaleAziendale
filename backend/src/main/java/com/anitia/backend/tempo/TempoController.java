@@ -77,7 +77,35 @@ public class TempoController {
     }
 
     /**
+     * Fa partire il timer senza dire su che cosa.
+     *
+     * <p>È il pulsante della testata della dashboard, che ha preso il posto
+     * dell'«Avvia» sulla riga di ogni task. Apre una registrazione senza
+     * appartenenza: le ore cominciano a contare subito, e a che cosa
+     * appartengano lo dice dopo {@code /attribuisci}.
+     *
+     * <p>Sta sotto {@code /api/mio-tempo/} come {@code pausa}, e non sotto
+     * {@code /api/lavori/{l}/task/{t}/}, per la ragione di sempre: un
+     * indirizzo non sa nominare una cosa che non c'è. Qui la task non c'è
+     * <em>ancora</em>, il che è un modo in più di non averla.
+     *
+     * <p>Nessun permesso nuovo. {@code TASK_AGGIORNA_STATO} copriva già
+     * avviare il timer: avviarlo senza dire subito su che cosa non è un potere
+     * in più, è lo stesso gesto rimandato di un'ora.
+     */
+    @PostMapping("/api/mio-tempo/avvia")
+    @PreAuthorize("hasAuthority('TASK_AGGIORNA_STATO')")
+    public SituazioneTempo avviaLibero(@AuthenticationPrincipal UserDetails utente) {
+        return servizio.avviaLibero(utente);
+    }
+
+    /**
      * Comincia a lavorare su una task. Se un'altra stava scorrendo, la chiude.
+     *
+     * <p>Resta accanto al timer libero, e non è un doppione: nomina la task
+     * nell'indirizzo, quindi avvia e attribuisce in un colpo solo. Non ha più
+     * un pulsante che la chiami — nell'interfaccia il timer parte dalla
+     * testata — ma è il contratto con cui una task si avvia nominandola.
      */
     @PostMapping("/api/lavori/{idLavoro}/task/{idTask}/avvia")
     @PreAuthorize("hasAuthority('TASK_AGGIORNA_STATO')")
@@ -181,6 +209,34 @@ public class TempoController {
                                     @Valid @RequestBody RichiestaCorrezione richiesta,
                                     @AuthenticationPrincipal UserDetails utente) {
         return servizio.correggi(utente, id, richiesta);
+    }
+
+    /**
+     * Dice a che cosa appartenevano ore che il timer ha misurato senza
+     * chiederlo: una task assegnata, oppure un'attività che task non è.
+     *
+     * <p>È una rotta sua e non un campo in più sul {@code PUT}, di proposito.
+     * Il {@code PUT} rifiuta la task perché una sessione non si sposta da una
+     * task all'altra, e accettarla «solo quando non ce n'è una» renderebbe
+     * quella regola condizionale — cioè la stessa frase vorrebbe dire due cose
+     * a seconda del contenuto della riga. Qui invece la porta si chiude
+     * dietro: si attribuisce una volta sola, e un secondo tentativo riceve un
+     * 409 che nomina la strada alternativa.
+     *
+     * <p>Si può chiamare anche mentre la sessione sta ancora scorrendo, e
+     * senza limiti di tempo se è già chiusa: il perché sta su
+     * {@code ServizioTempo.attribuisci}.
+     *
+     * <p>Nessun permesso nuovo, con l'argomento di tutte le altre rotte di chi
+     * lavora. Il confine vero — la task propria, il lavoro visibile — lo
+     * verifica il servizio.
+     */
+    @PostMapping("/api/mio-tempo/sessioni/{id}/attribuisci")
+    @PreAuthorize("hasAuthority('TASK_AGGIORNA_STATO')")
+    public SituazioneTempo attribuisci(@PathVariable Long id,
+                                       @Valid @RequestBody RichiestaAttribuzione richiesta,
+                                       @AuthenticationPrincipal UserDetails utente) {
+        return servizio.attribuisci(utente, id, richiesta);
     }
 
     /**

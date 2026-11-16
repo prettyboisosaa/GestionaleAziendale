@@ -278,6 +278,7 @@ di Swagger. Tutto il resto è `authenticated()`.
 | `GET` | `/api/mie-task` | `TASK_VISUALIZZA_ASSEGNATE` |
 | `GET` | `/api/mio-tempo` | `TASK_AGGIORNA_STATO` |
 | `GET` | `/api/mio-tempo/settimana` | `TASK_AGGIORNA_STATO` |
+| `POST` | `/api/mio-tempo/avvia` | `TASK_AGGIORNA_STATO` |
 | `POST` | `/api/lavori/{l}/task/{t}/avvia` | `TASK_AGGIORNA_STATO` |
 | `POST` | `/api/mio-tempo/pausa` | `TASK_AGGIORNA_STATO` |
 | `POST` | `/api/lavori/{l}/task/{t}/completa` | `TASK_AGGIORNA_STATO` |
@@ -285,6 +286,7 @@ di Swagger. Tutto il resto è `authenticated()`.
 | `POST` | `/api/mio-tempo/sessioni` | `TASK_AGGIORNA_STATO` |
 | `PUT` | `/api/mio-tempo/sessioni/{id}` | `TASK_AGGIORNA_STATO` |
 | `POST` | `/api/mio-tempo/sessioni/{id}/conferma` | `TASK_AGGIORNA_STATO` |
+| `POST` | `/api/mio-tempo/sessioni/{id}/attribuisci` | `TASK_AGGIORNA_STATO` |
 | `POST` | `/api/mio-tempo/sessioni/{id}/annulla` | `TASK_AGGIORNA_STATO` |
 
 ### Lavori — `LavoriController`

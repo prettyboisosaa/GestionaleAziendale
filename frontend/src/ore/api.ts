@@ -96,10 +96,6 @@ export type NuovaRichiestaOre = {
 
 // --- lettura ----------------------------------------------------------------
 
-export function riepilogoOre(idLavoro: number): Promise<RiepilogoOre> {
-  return chiedi<RiepilogoOre>(`/api/lavori/${idLavoro}/ore`)
-}
-
 /** Lo storico delle ore del lavoro, dal più vecchio. */
 export function movimenti(idLavoro: number): Promise<RigaMovimento[]> {
   return chiedi<RigaMovimento[]>(`/api/lavori/${idLavoro}/movimenti`)

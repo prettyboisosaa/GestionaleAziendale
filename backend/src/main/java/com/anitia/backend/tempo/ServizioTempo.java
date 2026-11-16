@@ -27,8 +27,24 @@ import org.springframework.web.server.ResponseStatusException;
  * Il tempo lavorato, misurato invece che dichiarato.
  *
  * <p>Ha preso il posto della dichiarazione giornaliera: non c'è niente da
- * compilare e niente da consegnare. Il dipendente avvia una task, la mette in
- * pausa, la completa, e le ore escono da sé.
+ * compilare e niente da consegnare. Il dipendente avvia il timer, lo mette in
+ * pausa, completa la task, e le ore escono da sé.
+ *
+ * <p><strong>Il timer parte senza dire su che cosa.</strong> Premere avvia non
+ * chiede più di scegliere prima una task: {@link #avviaLibero} apre una
+ * registrazione senza appartenenza, e {@link #attribuisci} gliela dà quando
+ * chi lavora ce l'ha in mente — subito, o la sera, o la settimana dopo.
+ * Registrare prima e classificare poi, invece di non registrare affatto: fino
+ * a qui tutto ciò che non fosse una task assegnata non aveva un pulsante da
+ * premere. {@link #avvia}, che parte da una task e le mette tutte e due le
+ * cose insieme, resta per chi nomina la task nell'indirizzo.
+ *
+ * <p>Fino all'attribuzione quelle ore stanno nel totale della persona e in
+ * nessun consuntivo, perché le somme di un lavoro partono dalle task. Non è
+ * un caso fortunato ma la proprietà su cui l'attribuzione differita si regge:
+ * nessun consuntivo si muove finché qualcuno non dice a quale lavoro
+ * appartengono quelle ore, e per questo l'attribuzione può arrivare tardi
+ * senza smentire niente che sia già stato letto.
  *
  * <p><strong>Una sola sessione aperta per persona.</strong> È la proprietà su
  * cui si appoggia tutto il resto: le ore di una persona non si sovrappongono,
@@ -109,8 +125,16 @@ public class ServizioTempo {
                 .mapToLong(SessioneTask::durataMinuti)
                 .sum();
 
+        // La sessione in corso esce dall'elenco da attribuire: sta già in
+        // `inCorso`, e un avviso che la ripete sembrerebbe un arretrato quando
+        // è solo il timer che sta scorrendo adesso.
+        Long scorre = inCorso == null ? null : inCorso.id();
+
         return new SituazioneTempo(inCorso, minutiOggi,
-                sessioni.trovaDaConfermare(io.getId()).stream().map(RigaSessione::da).toList());
+                sessioni.trovaDaConfermare(io.getId()).stream().map(RigaSessione::da).toList(),
+                sessioni.trovaDaAttribuire(io.getId()).stream()
+                        .filter(sessione -> !sessione.getId().equals(scorre))
+                        .map(RigaSessione::da).toList());
     }
 
     /**
@@ -177,11 +201,24 @@ public class ServizioTempo {
 
         Optional<SessioneTask> aperta = sessioni.trovaInCorso(io.getId());
         if (aperta.isPresent()) {
-            if (aperta.get().getTask().getId().equals(idTask)) {
+            // `getTask()` può essere null da quando esiste il timer libero: una
+            // sessione aperta senza task non è «la stessa» di nessuna task, e
+            // va chiusa come se fosse di un'altra — che è quello che è.
+            Task suCuiSto = aperta.get().getTask();
+            if (suCuiSto != null && suCuiSto.getId().equals(idTask)) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
                         "Stai già lavorando a «" + destinazione.getTitolo() + "».");
             }
             aperta.get().chiudi();
+            // La chiusura deve arrivare al database **prima** dell'inserimento
+            // della sessione nuova, e non ci arriva da sé: con le chiavi
+            // IDENTITY Hibernate esegue l'INSERT appena si salva — gli serve
+            // l'id — mentre l'UPDATE aspetterebbe il commit. Per un istante ci
+            // sarebbero due sessioni aperte della stessa persona, e
+            // `uk_sessione_in_corso` rifiuterebbe la scrittura: il passaggio da
+            // una task all'altra morirebbe con il 409 che sta qui sotto a
+            // difendere da tutt'altro, cioè da due finestre del browser.
+            sessioni.flush();
         }
 
         if (destinazione.getStato() == StatoTask.ATTIVO) {
@@ -197,6 +234,61 @@ public class ServizioTempo {
         } catch (DataIntegrityViolationException eccezione) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "Hai già una task avviata in un'altra finestra. Ricarica la pagina.");
+        }
+
+        return miaSituazione(chiLoChiede);
+    }
+
+    /**
+     * Comincia a lavorare, senza dire su che cosa.
+     *
+     * <p>È il gesto che ha sostituito «Avvia» sulla riga della task: il timer
+     * parte dalla testata della dashboard, e nel calendario compare una
+     * registrazione vuota che cresce. L'appartenenza — una task assegnata,
+     * una manutenzione, una riunione — si attribuisce dopo, con
+     * {@link #attribuisci}, anche mentre il timer sta ancora scorrendo.
+     *
+     * <p><strong>Il senso è registrare prima e classificare poi</strong>, al
+     * posto di non registrare affatto. Chiedere su che cosa si sta per
+     * lavorare <em>prima</em> di cominciare costava un elenco da cercare
+     * proprio nel momento in cui si vuole solo partire, e per tutto quello che
+     * una task non è non c'era nemmeno una risposta possibile: quelle ore si
+     * scrivevano a mano la sera, o si perdevano.
+     *
+     * <p>Rispetto ad {@link #avvia} mancano tutti i controlli che riguardano
+     * una task — l'assegnazione, il lavoro aperto, la task aperta — perché non
+     * c'è ancora niente su cui verificarli. Li fa {@link #attribuisci} nel
+     * momento in cui una task viene nominata, che è il momento in cui quelle
+     * ore entrano nel consuntivo di un lavoro. Fino ad allora stanno solo nel
+     * totale di chi le ha lavorate, e il totale di una persona non ha
+     * permessi da chiedere a nessuno.
+     *
+     * <p>Non c'è un 409 «stai già lavorando a»: senza una task non esiste una
+     * sessione «stessa» da riconoscere, quindi premere avvia due volte chiude
+     * la prima e ne apre un'altra. Chi non voleva se ne accorge subito — il
+     * contatore riparte da zero — e le ore non si perdono, perché la prima
+     * resta scritta.
+     */
+    @Transactional
+    public SituazioneTempo avviaLibero(UserDetails chiLoChiede) {
+        Utente io = autore(chiLoChiede);
+
+        chiudiSeOltreIlTetto(io.getId());
+        sessioni.trovaInCorso(io.getId()).ifPresent(aperta -> {
+            aperta.chiudi();
+            // Prima l'UPDATE che chiude, poi l'INSERT che apre: il perché sta
+            // su {@link #avvia}, ed è la stessa riga per la stessa ragione.
+            sessioni.flush();
+        });
+
+        try {
+            // saveAndFlush e non save, per la stessa ragione di `avvia`: il
+            // vincolo di unicità deve pronunciarsi adesso, così il 409 esce da
+            // qui e non da un punto qualunque più tardi.
+            sessioni.saveAndFlush(SessioneTask.avviaLibera(io));
+        } catch (DataIntegrityViolationException eccezione) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Hai già un timer avviato in un'altra finestra. Ricarica la pagina.");
         }
 
         return miaSituazione(chiLoChiede);
@@ -228,8 +320,11 @@ public class ServizioTempo {
         Utente io = autore(chiLoChiede);
         chiudiSeOltreIlTetto(io.getId());
 
+        // Il filtro è null-safe: da quando il timer parte senza task, quella in
+        // corso può non averne una, e non è la sessione di questa task.
         sessioni.trovaInCorso(io.getId())
-                .filter(sessione -> sessione.getTask().getId().equals(idTask))
+                .filter(sessione -> sessione.getTask() != null
+                        && sessione.getTask().getId().equals(idTask))
                 .ifPresent(SessioneTask::chiudi);
 
         // Da qui in poi è il cambio di stato di sempre, con i suoi controlli e
@@ -308,6 +403,7 @@ public class ServizioTempo {
                                             RichiestaAttivita richiesta) {
         Utente io = autore(chiLoChiede);
         TipoAttivita tipo = richiesta.tipoAttivita();
+        vietaSeNonSiSceglie(tipo);
         vietaSeIncoerente(tipo, richiesta.taskId(), richiesta.lavoroId());
 
         Task destinazione = null;
@@ -404,6 +500,7 @@ public class ServizioTempo {
         LocalDateTime avviataIl = richiesta.avviataIl();
         LocalDateTime chiusaIl = richiesta.chiusaIl();
         TipoAttivita tipo = richiesta.tipoAttivita();
+        vietaSeNonSiSceglie(tipo);
 
         boolean haTask = sessione.getTask() != null;
         vietaSeIncoerente(tipo, haTask ? sessione.getTask().getId() : null,
@@ -432,6 +529,83 @@ public class ServizioTempo {
 
         sessione.correggi(avviataIl, chiusaIl);
         sessione.ridescrivi(tipo, citato, ripulita(richiesta.descrizione()));
+        return miaSituazione(chiLoChiede);
+    }
+
+    /**
+     * Dice a che cosa appartenevano ore che il timer ha misurato senza
+     * chiederlo.
+     *
+     * <p>È la seconda metà del timer libero: {@link #avviaLibero} scrive le
+     * ore, questo scrive il loro nome. Si può fare <strong>anche mentre la
+     * sessione sta ancora scorrendo</strong> — appena avviato il timer si sa
+     * già a cosa si sta lavorando, e aspettare la pausa per dirlo
+     * significherebbe dimenticarsene.
+     *
+     * <p><strong>Solo su una registrazione ancora senza appartenenza</strong>,
+     * e qui sta la decisione che tiene in piedi tutto il resto: questa non è
+     * la strada per spostare una sessione da una task a un'altra. Quel
+     * divieto — scritto su {@link RichiestaCorrezione} e su
+     * {@link SessioneTask#ridescrivi} — resta intatto proprio perché
+     * attribuire è un'operazione diversa, con una rotta sua e una porta che si
+     * chiude dietro: riempire un posto vuoto una volta sola. Chi ha sbagliato
+     * l'attribuzione annulla e riscrive, come sempre.
+     *
+     * <p>I controlli sulla task sono <strong>gli stessi di
+     * {@link #registraAttivita}</strong> — l'assegnazione, il lavoro aperto,
+     * la task aperta — e non è una ripetizione per scrupolo: è adesso che
+     * quelle ore entrano nel consuntivo di un lavoro, quindi è adesso che
+     * valgono le regole su chi può scriverci dentro. {@link #avviaLibero} non
+     * poteva farli, perché non c'era ancora niente da verificare.
+     *
+     * <p><strong>Nessuna finestra temporale</strong>, al contrario di ogni
+     * altra scrittura del tempo. Le ore ci sono già e sono già contate nel
+     * totale della persona: rifiutare di classificarle dopo la settimana non
+     * proteggerebbe nessun consuntivo — quelle ore in nessun consuntivo sono
+     * ancora entrate — e le lascerebbe senza nome per sempre, che è il solo
+     * esito peggiore di una classificazione tardiva. Dopo l'attribuzione la
+     * sessione rientra nelle regole di sempre, e i suoi orari si correggono
+     * solo entro la sua settimana.
+     *
+     * <p>Non si verifica la sovrapposizione: gli istanti non cambiano, quindi
+     * niente può accavallarsi che non si accavallasse già.
+     */
+    @Transactional
+    public SituazioneTempo attribuisci(UserDetails chiLoChiede, Long idSessione,
+                                       RichiestaAttribuzione richiesta) {
+        Utente io = autore(chiLoChiede);
+        SessioneTask sessione = mia(chiLoChiede, idSessione);
+        vietaSeGiaAttribuita(sessione);
+
+        TipoAttivita tipo = richiesta.tipoAttivita();
+        vietaSeNonSiSceglie(tipo);
+        vietaSeIncoerente(tipo, richiesta.taskId(), richiesta.lavoroId());
+
+        Task destinazione = null;
+        Lavoro citato = null;
+        if (richiesta.taskId() != null) {
+            destinazione = task.findById(richiesta.taskId()).orElseThrow(
+                    () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                            "Task non trovata."));
+            // Come in `registraAttivita`: il lavoro si ricava dalla task e si
+            // fa verificare comunque, perché la visibilità è di chi chiede.
+            Lavoro suo = lavori.lavoroVisibile(chiLoChiede,
+                    destinazione.getLavoro().getId());
+            vietaSeNonAssegnato(io, destinazione);
+            vietaSeNonSiPuoLavorare(suo, destinazione);
+        } else if (richiesta.lavoroId() != null) {
+            citato = lavori.lavoroVisibile(chiLoChiede, richiesta.lavoroId());
+        }
+
+        // Averci lavorato è averla messa in corso, come per l'avvio del timer e
+        // per la registrazione a mano. Vale solo dove c'è una task: attribuire
+        // delle ore a una riunione non mette in corso niente.
+        if (destinazione != null && destinazione.getStato() == StatoTask.ATTIVO) {
+            destinazione.cambiaStato(StatoTask.IN_CORSO);
+        }
+
+        sessione.attribuisci(destinazione, tipo, citato, ripulita(richiesta.descrizione()));
+
         return miaSituazione(chiLoChiede);
     }
 
@@ -622,6 +796,45 @@ public class ServizioTempo {
         if (a.isAfter(LocalDateTime.now())) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "TEMPO_NEL_FUTURO: non si registra tempo che non è ancora passato.");
+        }
+    }
+
+    /**
+     * Si attribuisce una volta sola: dopo, si annulla e si riscrive.
+     *
+     * <p>Il messaggio <strong>nomina la strada alternativa</strong>, perché
+     * chi legge «è già attribuita» e basta non sa che cosa fare di una
+     * registrazione sbagliata — e la strada c'è, è di due clic, ed è la stessa
+     * che vale per cambiare la task di qualunque altra sessione.
+     */
+    private static void vietaSeGiaAttribuita(SessioneTask sessione) {
+        if (!sessione.getTipoAttivita().daAttribuire()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "GIA_ATTRIBUITA: queste ore sono già attribuite a «"
+                            + comeSiChiama(sessione) + "». Per cambiarle, annulla la "
+                            + "registrazione e riscrivila.");
+        }
+    }
+
+    /**
+     * «Da attribuire» non si sceglie: è quello che resta quando non si è
+     * scelto.
+     *
+     * <p>Vale sia attribuendo sia correggendo, e in tutti e due i casi vieta
+     * la stessa cosa: svuotare a mano l'appartenenza di una registrazione.
+     * Disfare una registrazione sbagliata è annullarla — che la toglie dai
+     * conti e lascia la riga — mentre riportarla a «da attribuire» la
+     * lascerebbe nei conti e in un elenco di cose da sistemare che nessuno ha
+     * sporcato.
+     *
+     * <p>L'interfaccia non offre il valore in nessuna tendina, quindi questo
+     * controllo non si vede mai: sta qui perché un modulo non è un confine.
+     */
+    private static void vietaSeNonSiSceglie(TipoAttivita tipo) {
+        if (tipo.daAttribuire()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "TIPO_NON_SCEGLIBILE: «" + tipo.etichetta() + "» non è un'attività "
+                            + "che si sceglie. Per disfare una registrazione, annullala.");
         }
     }
 

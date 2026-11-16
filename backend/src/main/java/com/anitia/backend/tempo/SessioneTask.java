@@ -17,6 +17,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import org.hibernate.annotations.Generated;
 import org.hibernate.generator.EventType;
 
@@ -117,16 +118,66 @@ public class SessioneTask {
     protected SessioneTask() {
     }
 
+    /**
+     * Adesso, alla risoluzione con cui il database tiene gli istanti: il
+     * secondo.
+     *
+     * <p>{@code avviata_il} e {@code chiusa_il} sono {@code DATETIME} senza
+     * frazioni, e MySQL i millisecondi non li taglia — li <strong>arrotonda</strong>.
+     * Un avvio alle 10:40:51,7 finisce su disco alle 10:40:52, cioè un secondo
+     * più avanti di quello che l'oggetto in memoria crede di essere. Da lì in
+     * poi i due confronti che contano — quello del codice e quello di
+     * {@code ck_sessione_durata}, che pretende una fine <em>strettamente</em>
+     * dopo l'inizio — guardano due numeri diversi, e il secondo rifiuta una
+     * scrittura che il primo aveva creduto valida.
+     *
+     * <p>Troncando qui, quello che l'oggetto ha in mano è esattamente quello
+     * che il database avrà: un istante solo, e un confronto solo.
+     */
+    private static LocalDateTime adesso() {
+        return LocalDateTime.now().truncatedTo(ChronoUnit.SECONDS);
+    }
+
     /** Il dipendente ha premuto avvia: la sessione parte adesso. */
     public static SessioneTask avvia(Task task, Utente utente) {
         SessioneTask sessione = new SessioneTask();
         sessione.task = task;
         sessione.utente = utente;
-        sessione.avviataIl = LocalDateTime.now();
+        sessione.avviataIl = adesso();
         sessione.origine = OrigineSessione.TIMER;
         // Il timer parte da una task, quindi il tipo non si chiede a nessuno:
         // premere avvia su una task *è* dire che si sta lavorando a quella.
         sessione.tipoAttivita = TipoAttivita.LAVORO_TASK;
+        sessione.confermata = true;
+        return sessione;
+    }
+
+    /**
+     * Il dipendente ha premuto avvia dalla testata, senza dire su che cosa: la
+     * sessione parte adesso e l'appartenenza arriverà dopo.
+     *
+     * <p>Gemella di {@link #avvia}, e se ne separa per una cosa sola: non ha
+     * una task, quindi non può avere {@code LAVORO_TASK}. Sono due fabbriche e
+     * non una con un parametro null per la stessa ragione per cui
+     * {@link #attivita} è separata da {@link #manuale} — è proprio quella
+     * differenza a decidere tutto il resto, e un {@code null} passato da fuori
+     * non la dichiara.
+     *
+     * <p>Nasce <strong>confermata</strong>, come ogni cosa che il timer
+     * misura: l'ora d'inizio l'ha scritta un orologio mentre succedeva, e non
+     * c'è niente da far guardare a nessuno. Quello che manca non è la fiducia
+     * nel dato, è il nome di ciò a cui appartiene — e per quello c'è
+     * {@link #attribuisci}, non la conferma.
+     *
+     * <p>Queste ore entrano subito nei totali della persona e in nessun
+     * consuntivo: lo spiega {@link #attivita}, e vale identico qui.
+     */
+    public static SessioneTask avviaLibera(Utente utente) {
+        SessioneTask sessione = new SessioneTask();
+        sessione.utente = utente;
+        sessione.avviataIl = adesso();
+        sessione.origine = OrigineSessione.TIMER;
+        sessione.tipoAttivita = TipoAttivita.DA_ATTRIBUIRE;
         sessione.confermata = true;
         return sessione;
     }
@@ -203,7 +254,26 @@ public class SessioneTask {
 
     /** Pausa, oppure task completata: la sessione si chiude adesso. */
     public void chiudi() {
-        this.chiusaIl = LocalDateTime.now();
+        LocalDateTime fine = adesso();
+
+        // Non è durata nemmeno un secondo: un timer acceso e spento di
+        // seguito, due clic sullo stesso pulsante, una task completata appena
+        // avviata. Non c'è niente da registrare, e scriverla **non si può**:
+        // `ck_sessione_durata` pretende una fine strettamente dopo l'inizio,
+        // perché una durata negativa o nulla si sommerebbe alle ore di un
+        // lavoro senza corrispondere a niente.
+        //
+        // Si annulla invece di chiudersi, e non è un ripiego: annullata è
+        // esattamente quello che quella riga è — una registrazione che non
+        // registra niente. La riga resta, fuori dai conti, come ogni cosa in
+        // questo gestionale, e `in_corso` torna libera perché quella colonna
+        // guarda anche `annullata_il`: chi ha premuto due volte può ripremere.
+        if (!fine.isAfter(avviataIl)) {
+            this.annullataIl = fine;
+            return;
+        }
+
+        this.chiusaIl = fine;
     }
 
     /**
@@ -262,9 +332,38 @@ public class SessioneTask {
         this.descrizione = descrizione;
     }
 
+    /**
+     * Queste ore adesso si sa a che cosa appartenevano.
+     *
+     * <p><strong>È l'unico punto in cui {@code task} si scrive dopo la
+     * nascita</strong>, e il divieto di {@link #ridescrivi} resta valido
+     * esattamente come sta scritto: là si parla di spostare una sessione da
+     * una task a un'altra — dire che si è lavorato a qualcos'altro — e qui di
+     * riempire un posto che era vuoto. Una registrazione senza appartenenza
+     * non è il tempo passato su «quella» task: non è il tempo passato su
+     * nessuna, e nominarla per la prima volta non smentisce niente.
+     *
+     * <p>Per questo il metodo non controlla nulla: che la sessione sia ancora
+     * {@code DA_ATTRIBUIRE} lo verifica il servizio prima di chiamarlo, dove
+     * un rifiuto può diventare un 409 con una frase che spiega la strada
+     * alternativa. Un'entità che lancia eccezioni HTTP sarebbe un confine nel
+     * posto sbagliato.
+     *
+     * <p>Il lavoro segue la stessa regola di {@link #ridescrivi}: con una task
+     * si legge da lei, e tenere popolata anche la colonna vorrebbe dire
+     * poterla far puntare altrove.
+     */
+    public void attribuisci(Task task, TipoAttivita tipoAttivita, Lavoro lavoro,
+                            String descrizione) {
+        this.task = task;
+        this.tipoAttivita = tipoAttivita;
+        this.lavoro = task == null ? lavoro : null;
+        this.descrizione = descrizione;
+    }
+
     /** La sessione non andava registrata: la riga resta, fuori dai conti. */
     public void annulla() {
-        this.annullataIl = LocalDateTime.now();
+        this.annullataIl = adesso();
     }
 
     public Long getId() {
