@@ -17,12 +17,26 @@ spec:
   # la seconda aspetta invece di corrompere lo schema — ma resta un avvio in
   # cui una delle due puo' andare in timeout.
   #
-  # C'e' una seconda ragione, piu' seria: la sessione utente vive **nella
-  # memoria del pod** (HttpSessionSecurityContextRepository, nessun Redis).
-  # Con due repliche e un bilanciamento round-robin, una richiesta su due
-  # arriva al pod che non conosce quella sessione e l'utente viene buttato
-  # fuori. Per scalare servirebbero le sessioni condivise, non solo
-  # `replicas: 2`.
+  # Qui c'era una seconda ragione, piu' seria: la sessione utente viveva nella
+  # memoria del pod, quindi con due repliche e un bilanciamento round-robin una
+  # richiesta su due arrivava al pod che non la conosceva. **Quella ragione non
+  # c'e' piu'**: dalla V25 le sessioni stanno nelle tabelle SPRING_SESSION del
+  # database, condivise fra tutti i pod. Resta scritta perche' chi la trovasse
+  # cancellata la riscoprirebbe dalla documentazione vecchia.
+  #
+  # Quindi `replicas: 2` adesso e' POSSIBILE, non piu' vietato. Resta 1 per
+  # scelta: non e' nato nessun motivo per salire - venti persone su un host
+  # singolo, e in produzione gira compose.prod.yml, non questi manifest - e
+  # prima di alzarlo va guardato almeno questo, che nessuno ha ancora guardato:
+  #
+  #   - Flyway, la ragione qui sopra, che non e' caduta;
+  #   - LimiteTentativiAccesso, che tiene il conteggio dei tentativi di accesso
+  #     in una mappa IN MEMORIA: con due repliche diventa per-pod, e il limite
+  #     di dieci tentativi si allenta a venti. E' l'ultimo stato in memoria del
+  #     processo rimasto, ed e' quello che protegge le password;
+  #   - AmministratoreIniziale e il job di pulizia delle sessioni, che
+  #     girerebbero su entrambi i pod. Nessuno dei due fa danni, ma vanno
+  #     verificati invece che dati per buoni.
   replicas: 1
   selector:
     matchLabels:

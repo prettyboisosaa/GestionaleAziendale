@@ -40,20 +40,43 @@ In sviluppo lo schema cambia solo nel primo anello: Vite serve la SPA sulla
 
 ### 2.1 L'autenticazione sta in un cookie di sessione, non in un token
 
-`JSESSIONID`, `HttpOnly`, `SameSite=Strict`, scadenza a 30 minuti di
+`SESSION`, `HttpOnly`, `SameSite=Strict`, scadenza a 30 minuti di
 inattività. Nessun JWT, nessun segreto di firma da custodire o ruotare, nessuna
 revoca da inventare: il logout è la sessione che muore.
+
+I token sono stati valutati e scartati, e la ragione è nel §2.2: i permessi
+sono *server-authoritative*, riletti dal database a ogni richiesta per avere la
+revoca immediata. Un token autoportante è il paradigma opposto — mettere i
+permessi nei claim vuol dire tornare alla fotografia scattata al login, e
+tenerli fuori vuol dire pagare le stesse query senza nessun guadagno. In un
+browser, inoltre, costringe a scegliere fra perdere `HttpOnly` (token leggibile
+da JavaScript, quindi esfiltrabile con un XSS) e riaccendere il CSRF.
 
 **I token CSRF sono disattivati di proposito** (`ConfigurazioneSicurezza`), e
 la difesa è `SameSite=Strict`: un sito terzo non può far partire una richiesta
 che porti con sé il cookie. Le due cose vanno insieme — chi un giorno
 allentasse il `SameSite` deve riaccendere il CSRF nello stesso commit.
+Dalla V25 quell'attributo non lo scrive più il contenitore servlet ma il bean
+di `ConfigurazioneSessione`: è lì che la difesa viene garantita, e un controllo
+in `ci.yml` guarda l'intestazione vera, perché una regressione su questo punto
+non produrrebbe nessun errore.
 
-**La conseguenza:** le sessioni vivono nella memoria del processo. Il backend
-gira in **una sola istanza**, e un suo riavvio fa ricadere il login a tutti.
-Con venti utenti è accettabile, ed è scritto in `CONSEGNA.md` fra le cose da
-dire alle persone; scalare a due istanze richiede prima un archivio condiviso
-delle sessioni, non una modifica al `replicas`.
+**Dove vivono le sessioni:** nelle tabelle `SPRING_SESSION` e
+`SPRING_SESSION_ATTRIBUTES` dello stesso MySQL (Spring Session JDBC, V25), non
+più nella memoria del processo. Un riavvio o un redeploy del backend **non fa
+più ricadere il login a nessuno**.
+
+Il costo è una lettura e una scrittura in più per richiesta, sulla stessa
+connessione che la richiesta usa già: trascurabile a questa scala. La
+conseguenza vera è un'altra, e va detta: l'autenticazione ora dipende dal
+database. Se MySQL è giù non è più solo «i dati non si leggono», è «nessuno è
+autenticato» — in pratica indifferente, perché senza database il gestionale non
+serve a niente comunque.
+
+Il backend gira comunque in **una sola istanza**, ma non è più questo il
+vincolo: l'archivio condiviso ora c'è. Restano le ragioni elencate in
+`k8s/11-backend.yaml`, fra cui Flyway all'avvio di ogni pod e il rate limit dei
+tentativi di accesso, che è ancora stato in memoria del processo.
 
 ### 2.2 I permessi, non i ruoli, decidono
 

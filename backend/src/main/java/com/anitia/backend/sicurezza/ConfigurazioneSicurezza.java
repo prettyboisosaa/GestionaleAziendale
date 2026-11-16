@@ -19,6 +19,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
+import org.springframework.security.web.savedrequest.NullRequestCache;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
 import org.springframework.security.web.context.DelegatingSecurityContextRepository;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -27,7 +28,13 @@ import org.springframework.security.web.context.SecurityContextRepository;
 
 /**
  * Sicurezza del backend: autenticazione a sessione, con il cookie
- * {@code JSESSIONID}. Nessun token da gestire e nessun segreto di firma.
+ * {@code SESSION}. Nessun token da gestire e nessun segreto di firma.
+ *
+ * <p>Dalla V25 la sessione vive nelle tabelle {@code SPRING_SESSION} del
+ * database e non nella memoria del processo, cosi' un riavvio del backend non
+ * fa ricadere il login a tutti. Gli attributi con cui il cookie viene emesso
+ * li fissa {@link ConfigurazioneSessione}, perche' da allora non li scrive
+ * piu' il contenitore servlet.
  *
  * <p>Il timeout e' configurato in {@code application.properties} e si rinnova
  * a ogni richiesta, come dice la riga {@code sessione.timeout_minuti} della
@@ -112,7 +119,19 @@ public class ConfigurazioneSicurezza {
                 // richieste che partono da un altro sito. Se un domani
                 // servisse la doppia barriera, si riattiva qui con
                 // CookieCsrfTokenRepository.
+                //
+                // Dalla V25 quel SameSite non lo mette piu' Tomcat ma
+                // ConfigurazioneSessione: e' quel bean, adesso, a tenere in
+                // piedi il ragionamento di queste sei righe. Chi lo togliesse
+                // credendolo superfluo lascerebbe il gestionale senza nessuna
+                // difesa dal CSRF, e senza un errore che lo dica.
                 .csrf(AbstractHttpConfigurer::disable)
+                // IF_REQUIRED, e dalla V25 ha una conseguenza che prima non
+                // aveva: ogni sessione creata e' una riga nel database. Con
+                // ALWAYS ne nascerebbe una per ogni richiesta anonima, compresi
+                // i probe di /actuator/health che arrivano ogni pochi secondi
+                // dal healthcheck del compose. E' questa policy a tenere la
+                // tabella SPRING_SESSION pulita.
                 .sessionManagement(sessione -> sessione
                         .sessionCreationPolicy(SessionCreationPolicy.IF_REQUIRED))
                 // Lo stesso repository lo usa il controller del login per
@@ -138,6 +157,25 @@ public class ConfigurazioneSicurezza {
                 // decide se la richiesta passa.
                 .addFilterBefore(new FiltroUtenteAggiornato(dettagliUtente),
                         AuthorizationFilter.class)
+                // Niente cache della richiesta respinta, e dalla V25 non e'
+                // un dettaglio.
+                //
+                // Di base, quando una richiesta viene rifiutata, Spring la
+                // mette da parte in HttpSessionRequestCache per riprodurla
+                // dopo il login - e per metterla da parte CREA UNA SESSIONE.
+                // Qui non serve a niente: l'entry point qui sotto risponde 401
+                // e non reindirizza mai, formLogin e' disabilitato, e dove
+                // tornare dopo l'accesso lo decide la SPA da se'.
+                //
+                // Finche' le sessioni stavano in memoria quella sessione
+                // inutile era invisibile e gratis. Ora e' una riga in
+                // SPRING_SESSION per OGNI richiesta anonima respinta, che
+                // resta li' trenta minuti: e il frontend chiama
+                // /api/autenticazione/io a ogni caricamento di pagina, quindi
+                // ogni visita di chi non e' collegato ne lasciava una. Si
+                // vedeva solo guardando la tabella - tre 401 anonimi, tre
+                // righe - ed e' esattamente cosi' che e' stato trovato.
+                .requestCache(cache -> cache.requestCache(new NullRequestCache()))
                 // Senza questo, a chi non e' autenticato Spring risponde con
                 // un redirect a una pagina di login HTML: per un'API e' il
                 // comportamento sbagliato.
@@ -147,7 +185,13 @@ public class ConfigurazioneSicurezza {
                         .logoutUrl("/api/autenticazione/logout")
                         .invalidateHttpSession(true)
                         .clearAuthentication(true)
-                        .deleteCookies("JSESSIONID")
+                        // Due nomi, per un rilascio solo. SESSION e' il cookie
+                        // di adesso; JSESSIONID e' quello che la V25 ha
+                        // sostituito e che e' rimasto nei browser di chi era
+                        // collegato al momento del rilascio. Cancellarlo
+                        // ripulisce un cookie che nessuno interpreta piu'.
+                        // Si toglie il secondo nome al rilascio successivo.
+                        .deleteCookies("SESSION", "JSESSIONID")
                         .logoutSuccessHandler(
                                 new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)))
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -178,6 +222,13 @@ public class ConfigurazioneSicurezza {
      * della richiesta per riusarlo entro la stessa richiesta. E' la coppia che
      * Spring Security userebbe da sola, dichiarata qui perche' serve anche al
      * controller del login.
+     *
+     * <p>Resta giusta com'e' anche dalla V25: quella {@code HttpSession} ora e'
+     * la sessione di Spring Session, cioe' una riga di {@code SPRING_SESSION},
+     * e {@code HttpSessionSecurityContextRepository} continua a scriverci senza
+     * accorgersi della differenza. Cambia il valore del pezzo davanti:
+     * {@code RequestAttributeSecurityContextRepository} risparmia ora una
+     * query al database, dove prima risparmiava una lettura di memoria.
      */
     @Bean
     SecurityContextRepository contestoSicurezza() {

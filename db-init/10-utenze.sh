@@ -57,8 +57,10 @@ REVOKE ALL PRIVILEGES ON \`gestionale\`.* FROM 'gestionale'@'%';
 GRANT SELECT, INSERT, UPDATE, DELETE ON \`gestionale\`.* TO 'gestionale'@'%';
 
 -- L'utenza delle migrazioni. I privilegi sono l'elenco esatto di cio' che
--- fanno le migrazioni (18 CREATE TABLE, 40 ALTER TABLE, 3 DROP TABLE,
--- 1 CREATE INDEX, 1 CREATE VIEW, 2 CREATE OR REPLACE VIEW) e non ALL:
+-- fanno le migrazioni (CREATE TABLE, ALTER TABLE, DROP TABLE,
+-- CREATE INDEX, CREATE VIEW, CREATE OR REPLACE VIEW) e non ALL. Qui c'era
+-- il conteggio esatto di ciascuna, togliato perche' ogni migrazione nuova lo
+-- rendeva falso: un commento che mente e' peggio di uno vago.
 --   REFERENCES   serve per le chiavi esterne
 --   SHOW VIEW    serve al CREATE OR REPLACE della vista permesso_effettivo
 --   DROP         serve ai DROP TABLE e al REPLACE della vista

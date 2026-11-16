@@ -244,7 +244,8 @@ jobs:
 
       - name: l'amministratore iniziale riesce ad accedere
         run: |
-          stato=$(curl -s -o risposta.json -w '%{http_code}' \
+          stato=$(curl -s -D intestazioni.txt -o risposta.json -w '%{http_code}' \
+            -c cookie.txt \
             -X POST http://127.0.0.1:8080/api/autenticazione/login \
             -H 'Content-Type: application/json' \
             -d '{"email":"prova@ci.local","password":"ProvaCi1!"}')
@@ -254,6 +255,114 @@ jobs:
             exit 1
           fi
           echo "Accesso riuscito con l'amministratore creato all'avvio."
+
+      # Lo stato 200 del passo precedente NON basta, e questo passo esiste per
+      # una ragione precisa. Dalla V25 l'intestazione Set-Cookie non la scrive
+      # piu' Tomcat ma DefaultCookieSerializer di Spring Session, i cui valori
+      # predefiniti sono nome SESSION e SameSite=Lax. Li corregge il bean
+      # ConfigurazioneSessione, rileggendo le righe
+      # server.servlet.session.cookie.* - ma se quel bean sparisse, o smettesse
+      # di essere raccolto, il login continuerebbe a rispondere 200, la
+      # sessione continuerebbe a funzionare, nessun test applicativo
+      # diventerebbe rosso, e il gestionale resterebbe senza nessuna difesa dal
+      # CSRF: i token CSRF sono disattivati di proposito, e SameSite=Strict e'
+      # l'unica barriera che c'e'.
+      #
+      # E' il tipo di regressione che non si annuncia. Qui si guarda
+      # l'intestazione vera, perche' e' l'unico controllo che non si puo'
+      # dimenticare di fare.
+      #
+      # Quattro controlli separati, con quattro messaggi distinti e non una
+      # regex sola: quando si rompe, deve dire QUALE attributo e' andato
+      # perduto.
+      - name: il cookie di sessione ha gli attributi giusti
+        run: |
+          echo "L'intestazione emessa dal login:"
+          grep -i '^set-cookie' intestazioni.txt || {
+            echo "Il login non ha emesso nessun Set-Cookie."
+            exit 1
+          }
+
+          cookie=$(grep -i '^set-cookie' intestazioni.txt)
+
+          # Il nome. Dichiarato in application.properties, non lasciato al
+          # valore predefinito di una libreria: se cambia da solo, e' cambiata
+          # una dipendenza senza che nessuno lo decidesse. Il VALORE non si
+          # controlla: Spring Session ci mette l'identificativo in base64, che
+          # non e' il formato della colonna SESSION_ID e non deve diventare un
+          # dettaglio su cui questo passo si appoggia.
+          case "$cookie" in
+            *SESSION=*) ;;
+            *) echo "FALLITO: il cookie non si chiama SESSION."; exit 1 ;;
+          esac
+
+          # HttpOnly. Senza, una falla XSS nel frontend ruba la sessione
+          # invece di limitarsi ad agire nella pagina.
+          case "$cookie" in
+            *HttpOnly*) ;;
+            *) echo "FALLITO: il cookie non e' HttpOnly."; exit 1 ;;
+          esac
+
+          # SameSite=Strict. E' QUESTO il controllo per cui il passo esiste.
+          # Un Lax qui, o l'assenza dell'attributo, lascia il gestionale senza
+          # difesa dal CSRF.
+          case "$cookie" in
+            *SameSite=Strict*) ;;
+            *) echo "FALLITO: il cookie non e' SameSite=Strict - il gestionale sarebbe senza difesa dal CSRF."; exit 1 ;;
+          esac
+
+          # E l'asserzione OPPOSTA su Secure: qui deve essere ASSENTE, perche'
+          # questo job imposta SERVER_SERVLET_SESSION_COOKIE_SECURE a "false"
+          # di proposito, parlando in HTTP su localhost. Cosi' quella riga e la
+          # sua motivazione si verificano a vicenda: se un domani qualcuno la
+          # togliesse credendola inutile, questo controllo lo direbbe subito,
+          # invece di far fallire piu' avanti il passo sulla sessione per il
+          # motivo sbagliato.
+          case "$cookie" in
+            *Secure*) echo "FALLITO: il cookie e' Secure, ma questo job parla in HTTP: non tornerebbe indietro."; exit 1 ;;
+          esac
+
+          echo "Nome SESSION, HttpOnly, SameSite=Strict, nessun Secure: come deve essere in HTTP."
+
+      # Che il cookie torni indietro e sia davvero la sessione del database.
+      # Il passo sul login prova che una sessione nasce; questo prova che si
+      # rilegge, cioe' il percorso completo per cui esiste la V25.
+      - name: il cookie riapre la sessione
+        run: |
+          stato=$(curl -s -b cookie.txt -o io.json -w '%{http_code}' \
+            http://127.0.0.1:8080/api/autenticazione/io)
+          if [ "$stato" != "200" ]; then
+            echo "/api/autenticazione/io ha risposto $stato invece di 200:"
+            cat io.json
+            exit 1
+          fi
+          echo "La sessione si rilegge dal database."
+
+      # La sessione e' una riga, e dura trenta minuti di inattivita'.
+      #
+      # MAX_INACTIVE_INTERVAL e' il controllo che risolve una domanda a cui la
+      # documentazione non risponde: spring.session.timeout avrebbe la
+      # precedenza su server.servlet.session.timeout, e nel gestionale si
+      # dichiara solo la seconda. Se il ripiego smettesse di funzionare, qui
+      # comparirebbe 3600 - il valore predefinito di Spring Session - e le
+      # sessioni durerebbero il doppio senza che nessuno l'abbia deciso.
+      #
+      # E UNA riga sola: se fossero due, changeSessionId() al login avrebbe
+      # creato una sessione nuova invece di rinominare quella che c'era, e ogni
+      # accesso lascerebbe un orfano nella tabella.
+      - name: la sessione e' una riga del database, con il timeout giusto
+        run: |
+          letto=$(mysql -h 127.0.0.1 -uroot -proot_ci -N -e \
+            "SELECT CONCAT(COUNT(*), ' ', COALESCE(MAX(MAX_INACTIVE_INTERVAL), 0)) FROM gestionale.SPRING_SESSION" \
+            | tr -d '[:space:]')
+          echo "righe e timeout: $letto"
+          if [ "$letto" != "11800" ]; then
+            echo "Atteso 1 riga con MAX_INACTIVE_INTERVAL=1800."
+            mysql -h 127.0.0.1 -uroot -proot_ci -e \
+              "SELECT PRIMARY_ID, SESSION_ID, PRINCIPAL_NAME, MAX_INACTIVE_INTERVAL FROM gestionale.SPRING_SESSION"
+            exit 1
+          fi
+          echo "Una sessione, trenta minuti di inattivita'."
 
       - name: il log del backend
         # Anche quando i passi precedenti falliscono: senza, un avvio non

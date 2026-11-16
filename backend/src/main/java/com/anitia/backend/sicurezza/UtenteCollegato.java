@@ -25,6 +25,24 @@ import org.springframework.security.core.userdetails.User;
  */
 public final class UtenteCollegato extends User {
 
+    /**
+     * Fissato a mano, e non e' una formalita'. Da quando le sessioni stanno
+     * nelle tabelle SPRING_SESSION (V25), questa classe viene deserializzata
+     * da byte scritti da un'ALTRA compilazione: quella di prima del deploy.
+     *
+     * <p>Senza questa riga il valore lo calcola il compilatore sui campi e
+     * sulle firme dei metodi, quindi aggiungere un campo - o anche solo un
+     * metodo - lo cambia, e tutte le sessioni aperte diventano illeggibili con
+     * {@code InvalidClassException: local class incompatible}.
+     *
+     * <p>Dichiararlo non rende compatibile qualunque modifica: aggiungere un
+     * campo resta compatibile (si deserializza al valore predefinito),
+     * togliere o cambiare di tipo un campo esistente no. Garantisce che la
+     * compatibilita' sia una DECISIONE, invece del risultato accidentale di
+     * quello che si e' toccato nel file.
+     */
+    private static final long serialVersionUID = 1L;
+
     private final boolean attivo;
     public final Long id;
     public final String nome;

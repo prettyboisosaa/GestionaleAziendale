@@ -328,10 +328,10 @@ docker compose -f compose.prod.yml exec backend env | grep AMMINISTRATORE
       il DNS non c'è ancora).
 - [ ] Manda le credenziali **a ciascuno separatamente**, non in un messaggio
       di gruppo. Chiedi di cambiare la password al primo accesso.
-- [ ] Di' che un riavvio del backend **fa ricadere il login a tutti**: le
-      sessioni vivono nella memoria del processo, non in un archivio
-      condiviso. Con venti persone è accettabile, ma se non lo dici viene
-      segnalato come guasto.
+- [ ] Di' che dopo **30 minuti senza toccare nulla** si torna alla schermata di
+      accesso, e che è l'unico motivo per cui succede: un aggiornamento del
+      gestionale non butta più fuori nessuno. Se non lo dici, la prima volta
+      viene segnalato come guasto.
 - [ ] Di' a chi gestisce la rete che il server ora è in servizio, così non
       finisce in una manutenzione a sorpresa.
 

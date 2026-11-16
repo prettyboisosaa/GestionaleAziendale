@@ -303,6 +303,19 @@ docker compose -f compose.prod.yml logs -f backend
 
 Il `.env` non viene toccato da `git pull`: non è versionato.
 
+**Chi è collegato resta collegato.** Il riavvio del backend non fa più ricadere
+il login a tutti: dalla migrazione V25 le sessioni vivono nelle tabelle
+`SPRING_SESSION` di MySQL e non nella memoria del processo, quindi
+sopravvivono al container che muore e rinasce. Si può aggiornare in orario di
+lavoro senza avvisare nessuno.
+
+Due eccezioni, entrambe una volta sola e nessuna delle due un guasto: il
+rilascio **della** V25 chiede un ultimo accesso a tutti, perché cambia il nome
+del cookie; e un aggiornamento che modifichi una classe salvata in sessione
+rende illeggibili le sessioni aperte — nel log compare `Contesto di sicurezza
+illeggibile` e chi era collegato rientra con un accesso. Vedi la tabella del
+§8.
+
 Due cose da sapere prima di premere invio.
 
 **Lo schema viene validato, non riscritto.** In produzione
@@ -334,10 +347,6 @@ Non sono dettagli: sono decisioni ancora aperte.
   arriva un certificato, `COOKIE_SECURE` va a `"true"` (o si cancella: il
   valore predefinito nelle properties è già quello sicuro) e in
   `frontend/nginx.conf` si aggiunge `Strict-Transport-Security`.
-- **Un riavvio del backend butta fuori tutti.** Le sessioni vivono nella
-  memoria del processo, non in un archivio condiviso: ogni aggiornamento
-  richiede di rifare il login. Con una ventina di persone è accettabile; va
-  detto a chi lo usa, così non viene segnalato come guasto.
 - **phpMyAdmin non c'è**, di proposito: in sviluppo serve a guardare dentro il
   database, in produzione è una porta aperta sui dati di tutti. Per
   un'occhiata al volo c'è `docker compose -f compose.prod.yml exec db mysql
@@ -354,6 +363,9 @@ Non sono dettagli: sono decisioni ancora aperte.
 | `Access denied for user 'gestionale_flyway'`, e il backend in crash loop | Manca l'utenza delle migrazioni, o la sua password non è più quella del `.env`. Flyway apre quella connessione a **ogni** avvio, anche solo per validare i checksum, quindi il backend non parte affatto. Succede se il volume è stato creato prima dell'introduzione delle due utenze, o se il database è stato rimpiazzato con uno che non le aveva: i comandi per crearla sono nel §9. |
 | `CREATE command denied to user 'gestionale'` nel log del backend | Hibernate sta provando a modificare lo schema, cioè `ddl-auto` non è più `validate`. L'utenza applicativa non ha i privilegi DDL **di proposito**: l'errore è la difesa che funziona, non il problema. Controlla di non avere una `SPRING_JPA_HIBERNATE_DDL_AUTO` nell'ambiente. |
 | Il login risponde 200 ma ogni pagina richiede di nuovo l'accesso | `COOKIE_SECURE` non è `"false"` e non c'è HTTPS. Controlla con `docker compose -f compose.prod.yml exec backend env \| grep COOKIE`. |
+| `CREATE command denied to user 'gestionale'`, e l'errore **nomina `SPRING_SESSION`** | Non è la riga qui sopra: non è Hibernate, è Spring Session che prova a creare da sé le tabelle delle sessioni. Vuol dire che `spring.session.jdbc.initialize-schema` non è più `never`. Quelle tabelle le crea la migrazione V25, con l'utenza che ha il DDL. Guarda a quale tabella si riferisce l'errore: è l'unica cosa che distingue i due casi. |
+| **Dopo un aggiornamento tutti devono rifare il login**, nonostante le sessioni stiano nel database | Tre cause, in ordine di probabilità. **Una volta sola è normale**: il rilascio della V25 ha cambiato il nome del cookie da `JSESSIONID` a `SESSION`, e i cookie vecchi nei browser non valgono più. Se succede ogni volta, le tabelle non ci sono: `docker compose -f compose.prod.yml exec db mysql -ugestionale -p -e "SHOW TABLES LIKE 'SPRING_SESSION%'" gestionale`. Se ci sono, cerca `Contesto di sicurezza illeggibile` nel log: un deploy ha cambiato una classe che finisce in sessione, e le sessioni aperte non si rileggono più. Non è un guasto e si risolve da sé con un accesso; per ripulire subito, `DELETE FROM SPRING_SESSION;`. |
+| Il cookie di sessione non è più `SameSite=Strict` | **È grave, e non si manifesta da solo**: i token CSRF sono disattivati di proposito e quell'attributo è l'unica difesa che resta. Vuol dire che il bean di `ConfigurazioneSessione` non è attivo, o che è stata toccata una riga `server.servlet.session.cookie.*`. Si guarda l'intestazione vera: `curl -i -s -X POST http://localhost/api/autenticazione/login -H 'Content-Type: application/json' -d '{"email":"x@y.z","password":"no"}' \| grep -i set-cookie`. Lo stesso controllo è in `ci.yml`, perché nient'altro lo segnalerebbe. |
 | Il backend resta `unhealthy` | `docker compose -f compose.prod.yml logs backend`. Se parla di `Validate failed` è lo schema divergente (passo 6); se muore senza un errore chiaro durante il build, è la RAM (passo 0). |
 | `Bind for 0.0.0.0:80 failed: port is already allocated` | Qualcosa occupa la 80 (passo 0). **Risolvila subito**: se la lasci lì, il sintomo si trasforma in quello della riga qui sotto e non assomiglia più a un problema di porte. |
 | Frontend in `Restarting` con `nginx: [emerg] host not found in upstream "backend"`, **mentre il backend è `healthy`** | Non è il backend. Vedi «Il frontend che accusa il backend» qui sotto. |

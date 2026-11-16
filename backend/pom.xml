@@ -95,6 +95,34 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-security</artifactId>
         </dependency>
+        <!-- Le sessioni HTTP nelle tabelle SPRING_SESSION di questo stesso
+             MySQL, invece che nella memoria di Tomcat.
+
+             Chiude la lacuna che RILASCIO.md dichiarava nella sezione 7: fino
+             alla V25 ogni riavvio o redeploy del backend faceva ricadere il
+             login a tutti i collegati, perche' la sessione moriva con il
+             processo che la teneva.
+
+             Non e' un passaggio a token: era stato valutato e scartato. Il
+             cookie resta, HttpOnly e SameSite=Strict restano, il CSRF resta
+             disattivato per la stessa ragione di prima, e il principale
+             continua a essere riletto dal database a ogni richiesta da
+             FiltroUtenteAggiornato. Cambia un solo meccanismo, dove la
+             sessione e' depositata.
+
+             Lo schema NON lo crea questo starter: lo crea Flyway nella V25,
+             con l'utenza che ha il DDL, e la riga
+             spring.session.jdbc.initialize-schema=never di
+             application.properties glielo vieta esplicitamente. L'utenza
+             applicativa non ha CREATE, di proposito: vedi db-init/10-utenze.sh.
+
+             spring-jdbc, che serve al repository delle sessioni, arriva gia'
+             da spring-boot-starter-data-jpa. La versione la governa il parent
+             (4.1.2 -> Spring Session 4.1.1). -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-session-jdbc</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-validation</artifactId>
